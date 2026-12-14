@@ -1,0 +1,13 @@
+{
+  "profiles": {
+    "SmarterHealth.Api": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "launchUrl": "swagger",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:14502;http://localhost:14503"
+    }
+  }
+}

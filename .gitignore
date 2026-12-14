@@ -1,0 +1,23 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-ssr/
+
+# .NET build artifacts
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Environment & logs
+.env
+.env.local
+.env.*.local
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
