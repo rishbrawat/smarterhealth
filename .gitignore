@@ -17,6 +17,7 @@ obj/
 .env.local
 .env.*.local
 *.log
+backend/src/SmarterHealth.Api/appsettings.json
 
 # OS & editor files
 .DS_Store

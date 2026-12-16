@@ -18,6 +18,13 @@ public sealed class GeminiPatientIntakeService(
         PropertyNameCaseInsensitive = true
     };
 
+    private static readonly string[] DefaultFallbackModels =
+    [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite"
+    ];
+
     private static readonly HashSet<string> AllowedMimes = new(StringComparer.OrdinalIgnoreCase)
     {
         "image/jpeg", "image/png", "image/webp", "application/pdf"
@@ -66,43 +73,88 @@ public sealed class GeminiPatientIntakeService(
 
         parts.Add(new { text = prompt });
 
-        var model = configuration["Gemini:Model"];
-        if (string.IsNullOrWhiteSpace(model))
-        {
-            model = "gemini-2.5-flash";
-        }
-
-        var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
-
-        var payload = new
+        var payloadJson = JsonSerializer.Serialize(new
         {
             contents = new[] { new { parts } },
             generationConfig = new { responseMimeType = "application/json" }
-        };
+        });
 
         var client = httpClientFactory.CreateClient("GeminiClient");
-        using var requestMessage = new HttpRequestMessage(HttpMethod.Post, endpoint);
-        requestMessage.Headers.Add("x-goog-api-key", apiKey);
-        requestMessage.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        var models = GetModelChain();
+        string? lastError = null;
 
-        using var response = await client.SendAsync(requestMessage, ct);
-        var body = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode)
+        foreach (var candidateModel in models)
         {
-            var detail = ExtractApiError(body);
-            throw new InvalidOperationException(
-                $"AI extraction failed with HTTP {(int)response.StatusCode}{(string.IsNullOrWhiteSpace(detail) ? "." : $": {detail}")}");
+            var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{candidateModel}:generateContent";
+            using var requestMessage = new HttpRequestMessage(HttpMethod.Post, endpoint);
+            requestMessage.Headers.Add("x-goog-api-key", apiKey);
+            requestMessage.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+
+            try
+            {
+                using var response = await client.SendAsync(requestMessage, ct);
+                var body = await response.Content.ReadAsStringAsync(ct);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    var statusCode = (int)response.StatusCode;
+                    var detail = ExtractApiError(body);
+                    lastError = $"Model '{candidateModel}' failed with HTTP {statusCode}{(string.IsNullOrWhiteSpace(detail) ? "." : $": {detail}")}";
+
+                    if (IsFallbackStatus(statusCode))
+                    {
+                        continue;
+                    }
+
+                    throw new InvalidOperationException(lastError);
+                }
+
+                var text = ExtractCandidateText(body);
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    lastError = $"Model '{candidateModel}' returned an empty extraction payload.";
+                    continue;
+                }
+
+                return DeserializeExtraction(text);
+            }
+            catch (HttpRequestException ex)
+            {
+                lastError = $"Model '{candidateModel}' network error: {ex.Message}";
+            }
+            catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+            {
+                lastError = $"Model '{candidateModel}' timed out.";
+            }
         }
 
-        var text = ExtractCandidateText(body);
-
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            throw new InvalidOperationException("AI service returned an empty extraction payload.");
-        }
-
-        return DeserializeExtraction(text);
+        throw new InvalidOperationException(lastError ?? "All Gemini fallback models failed.");
     }
+
+    private IReadOnlyList<string> GetModelChain()
+    {
+        var chain = new List<string>();
+        var primary = configuration["Gemini:Model"];
+        if (!string.IsNullOrWhiteSpace(primary))
+        {
+            chain.Add(primary.Trim());
+        }
+
+        var configuredFallbacks = configuration.GetSection("Gemini:FallbackModels").Get<string[]>();
+        var fallbacks = configuredFallbacks is { Length: > 0 } ? configuredFallbacks : DefaultFallbackModels;
+        foreach (var model in fallbacks)
+        {
+            if (!string.IsNullOrWhiteSpace(model) && !chain.Contains(model.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                chain.Add(model.Trim());
+            }
+        }
+
+        return chain;
+    }
+
+    private static bool IsFallbackStatus(int statusCode) =>
+        statusCode is 404 or 408 or 429 or 500 or 502 or 503 or 504;
 
     private static string ExtractApiError(string body)
     {
