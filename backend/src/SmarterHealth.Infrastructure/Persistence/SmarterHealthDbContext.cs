@@ -32,6 +32,21 @@ public sealed class SmarterHealthDbContext(DbContextOptions<SmarterHealthDbConte
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     /// <inheritdoc />
+    public DbSet<HrmsDepartment> HrmsDepartments => Set<HrmsDepartment>();
+
+    /// <inheritdoc />
+    public DbSet<HrmsEmployee> HrmsEmployees => Set<HrmsEmployee>();
+
+    /// <inheritdoc />
+    public DbSet<HrmsAttendanceRecord> HrmsAttendanceRecords => Set<HrmsAttendanceRecord>();
+
+    /// <inheritdoc />
+    public DbSet<HrmsLeaveRequest> HrmsLeaveRequests => Set<HrmsLeaveRequest>();
+
+    /// <inheritdoc />
+    public DbSet<HrmsPayrollRun> HrmsPayrollRuns => Set<HrmsPayrollRun>();
+
+    /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasSequence<int>("SEQ_PatientMRN", "dbo")
@@ -158,4 +173,19 @@ public sealed class SmarterHealthReadDbContext(SmarterHealthDbContext dbContext)
 
     /// <inheritdoc />
     public IQueryable<RefreshToken> RefreshTokens => dbContext.RefreshTokens.AsNoTracking();
+
+    /// <inheritdoc />
+    public IQueryable<HrmsDepartment> HrmsDepartments => dbContext.HrmsDepartments.AsNoTracking();
+
+    /// <inheritdoc />
+    public IQueryable<HrmsEmployee> HrmsEmployees => dbContext.HrmsEmployees.AsNoTracking();
+
+    /// <inheritdoc />
+    public IQueryable<HrmsAttendanceRecord> HrmsAttendanceRecords => dbContext.HrmsAttendanceRecords.AsNoTracking();
+
+    /// <inheritdoc />
+    public IQueryable<HrmsLeaveRequest> HrmsLeaveRequests => dbContext.HrmsLeaveRequests.AsNoTracking();
+
+    /// <inheritdoc />
+    public IQueryable<HrmsPayrollRun> HrmsPayrollRuns => dbContext.HrmsPayrollRuns.AsNoTracking();
 }

@@ -24,4 +24,19 @@ public interface IApplicationReadDbContext
 
     /// <summary>Gets a non-tracking queryable view of hashed refresh tokens.</summary>
     IQueryable<RefreshToken> RefreshTokens { get; }
+
+    /// <summary>Gets a non-tracking queryable view of HRMS departments.</summary>
+    IQueryable<HrmsDepartment> HrmsDepartments { get; }
+
+    /// <summary>Gets a non-tracking queryable view of HRMS employees.</summary>
+    IQueryable<HrmsEmployee> HrmsEmployees { get; }
+
+    /// <summary>Gets a non-tracking queryable view of HRMS attendance records.</summary>
+    IQueryable<HrmsAttendanceRecord> HrmsAttendanceRecords { get; }
+
+    /// <summary>Gets a non-tracking queryable view of HRMS leave requests.</summary>
+    IQueryable<HrmsLeaveRequest> HrmsLeaveRequests { get; }
+
+    /// <summary>Gets a non-tracking queryable view of HRMS payroll runs.</summary>
+    IQueryable<HrmsPayrollRun> HrmsPayrollRuns { get; }
 }

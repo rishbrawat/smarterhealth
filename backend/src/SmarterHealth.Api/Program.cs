@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCompression;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
@@ -205,6 +206,74 @@ if (app.Environment.IsDevelopment())
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<SmarterHealthDbContext>();
     await db.Database.EnsureCreatedAsync();
+
+    await db.Database.ExecuteSqlRawAsync("""
+        IF OBJECT_ID('dbo.HrmsDepartments', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.HrmsDepartments (
+                DepartmentId INT IDENTITY(1,1) PRIMARY KEY,
+                DepartmentName NVARCHAR(80) NOT NULL UNIQUE
+            );
+            INSERT INTO dbo.HrmsDepartments (DepartmentName) VALUES
+            ('Medical'), ('Nursing'), ('Pharmacy'), ('Laboratory'), ('Radiology'), ('Admin'), ('Support');
+        END
+
+        IF OBJECT_ID('dbo.HrmsEmployees', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.HrmsEmployees (
+                EmployeeId INT IDENTITY(1,1) PRIMARY KEY,
+                UserId UNIQUEIDENTIFIER NULL REFERENCES dbo.Users(UserId) ON DELETE SET NULL,
+                EmployeeCode NVARCHAR(16) NOT NULL UNIQUE,
+                FullName NVARCHAR(150) NOT NULL,
+                DepartmentId INT NOT NULL REFERENCES dbo.HrmsDepartments(DepartmentId),
+                RoleTitle NVARCHAR(100) NOT NULL,
+                ShiftType NVARCHAR(16) NOT NULL DEFAULT 'Day',
+                MonthlyGross DECIMAL(12,2) NOT NULL,
+                IsActive BIT NOT NULL DEFAULT 1,
+                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+            );
+        END
+
+        IF OBJECT_ID('dbo.HrmsAttendanceRecords', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.HrmsAttendanceRecords (
+                AttendanceId INT IDENTITY(1,1) PRIMARY KEY,
+                EmployeeId INT NOT NULL REFERENCES dbo.HrmsEmployees(EmployeeId) ON DELETE CASCADE,
+                AttendanceDate DATE NOT NULL,
+                Status NVARCHAR(2) NOT NULL,
+                CheckInTime TIME NULL,
+                CheckOutTime TIME NULL,
+                HoursWorked DECIMAL(4,2) NOT NULL DEFAULT 0,
+                IsLate BIT NOT NULL DEFAULT 0,
+                IsManual BIT NOT NULL DEFAULT 0,
+                CONSTRAINT UQ_HrmsAttendance_Employee_Date UNIQUE (EmployeeId, AttendanceDate)
+            );
+        END
+
+        IF OBJECT_ID('dbo.HrmsLeaveRequests', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.HrmsLeaveRequests (
+                LeaveRequestId INT IDENTITY(1,1) PRIMARY KEY,
+                EmployeeId INT NOT NULL REFERENCES dbo.HrmsEmployees(EmployeeId) ON DELETE CASCADE,
+                LeaveType NVARCHAR(16) NOT NULL,
+                FromDate DATE NOT NULL,
+                ToDate DATE NOT NULL,
+                Reason NVARCHAR(300) NOT NULL,
+                Status NVARCHAR(16) NOT NULL DEFAULT 'Pending',
+                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+            );
+        END
+
+        IF OBJECT_ID('dbo.HrmsPayrollRuns', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.HrmsPayrollRuns (
+                PayrollRunId INT IDENTITY(1,1) PRIMARY KEY,
+                PayMonth NVARCHAR(7) NOT NULL UNIQUE,
+                Status NVARCHAR(16) NOT NULL DEFAULT 'draft',
+                UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+            );
+        END
+        """);
 }
 
 app.MapHealthChecks("/health");

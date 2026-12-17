@@ -26,6 +26,21 @@ public interface IApplicationWriteDbContext
     /// <summary>Gets the tracked set of hashed refresh tokens for session rotation.</summary>
     DbSet<RefreshToken> RefreshTokens { get; }
 
+    /// <summary>Gets the tracked set of HRMS departments.</summary>
+    DbSet<HrmsDepartment> HrmsDepartments { get; }
+
+    /// <summary>Gets the tracked set of HRMS employees.</summary>
+    DbSet<HrmsEmployee> HrmsEmployees { get; }
+
+    /// <summary>Gets the tracked set of HRMS attendance records.</summary>
+    DbSet<HrmsAttendanceRecord> HrmsAttendanceRecords { get; }
+
+    /// <summary>Gets the tracked set of HRMS leave requests.</summary>
+    DbSet<HrmsLeaveRequest> HrmsLeaveRequests { get; }
+
+    /// <summary>Gets the tracked set of HRMS payroll runs.</summary>
+    DbSet<HrmsPayrollRun> HrmsPayrollRuns { get; }
+
     /// <summary>Generates the next unique Medical Record Number from the SQL Server sequence.</summary>
     Task<string> GenerateNextMrnAsync(CancellationToken ct = default);
 

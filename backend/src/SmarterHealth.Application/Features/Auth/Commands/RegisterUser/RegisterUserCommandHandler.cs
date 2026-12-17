@@ -4,6 +4,7 @@ using SmarterHealth.Application.Abstractions;
 using SmarterHealth.Application.Common.DTOs;
 using SmarterHealth.Domain.Common;
 using SmarterHealth.Domain.Entities;
+using SmarterHealth.Domain.Enums;
 
 namespace SmarterHealth.Application.Features.Auth;
 
@@ -43,6 +44,36 @@ public sealed class RegisterUserCommandHandler(
 
         writeDb.Users.Add(user);
         writeDb.RefreshTokens.Add(refreshToken);
+
+        if (!string.Equals(role.RoleName, UserRoles.Patient, StringComparison.OrdinalIgnoreCase))
+        {
+            var deptName = string.IsNullOrWhiteSpace(request.Department)
+                ? (role.RoleName == UserRoles.Doctor ? "Medical" : "Admin")
+                : request.Department.Trim();
+
+            var department = await writeDb.HrmsDepartments
+                .FirstOrDefaultAsync(d => d.DepartmentName == deptName, ct);
+
+            if (department is null)
+            {
+                department = HrmsDepartment.Create(deptName);
+                writeDb.HrmsDepartments.Add(department);
+                await writeDb.SaveChangesAsync(ct);
+            }
+
+            var nextCode = $"E{101 + await writeDb.HrmsEmployees.CountAsync(ct)}";
+            var staffProfile = HrmsEmployee.Create(
+                nextCode,
+                user.FullName,
+                department.DepartmentId,
+                role.RoleName,
+                "Day",
+                30000m,
+                user.UserId);
+
+            writeDb.HrmsEmployees.Add(staffProfile);
+        }
+
         writeDb.AuditLogs.Add(AuditLog.Create(
             user.UserId, "USER_REGISTER", "Users", user.UserId.ToString(), $"Registered {role.RoleName} account"));
 
