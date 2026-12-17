@@ -8,6 +8,8 @@ export type LeaveStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export type PayrollStatus = 'draft' | 'locked' | 'approved' | 'paid';
 
+export type HrmsTab = 'dashboard' | 'attendance' | 'leave' | 'payroll' | 'setup' | 'employees';
+
 export interface HrmsEmployee {
   id: string;
   name: string;
@@ -61,4 +63,9 @@ export interface CustomSalaryComponent {
   type: 'E' | 'D';
   mode: 'fix' | 'pct';
   val: number;
+}
+
+export interface PunchState {
+  inTime: string;
+  outTime?: string;
 }

@@ -205,6 +205,7 @@ export type AppSection =
   | 'demographics'
   | 'pre-authorization'
   | 'admin-users'
+  | 'hrms'
   | 'doctor-panel'
   | 'patient-portal';
 

@@ -1,0 +1,495 @@
+import { useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { getRecentMonths, getTodayDateKey, HRMS_DEPARTMENTS } from '../data/hrmsConfig';
+import type {
+  AttendanceStatus,
+  HrmsEmployee,
+  PayrollStatus,
+  SalaryConfig,
+} from '../types/hrms.types';
+import {
+  getAttendanceRecord,
+  getMonthlyAttendanceSummary,
+  type AttendanceOverrides,
+} from '../utils/hrmsEngine';
+import {
+  dateKey,
+  dayOfWeek,
+  daysInMonth,
+  formatHoursMinutes,
+  formatMonthLabel,
+} from '../utils/hrmsFormatters';
+
+interface HrmsAttendanceTabProps {
+  employees: HrmsEmployee[];
+  overrides: AttendanceOverrides;
+  payrollStatuses: Record<string, PayrollStatus>;
+  salaryConfig: SalaryConfig;
+  onCycleAttendance: (empId: string, dateStr: string) => void;
+  onImportOverrides: (records: AttendanceOverrides) => void;
+}
+
+interface ParsedRow {
+  line: number;
+  id: string;
+  name: string;
+  dateStr: string;
+  status: AttendanceStatus | string;
+  error: string;
+}
+
+const STATUS_MAP: Record<string, AttendanceStatus> = {
+  p: 'P',
+  present: 'P',
+  a: 'A',
+  absent: 'A',
+  h: 'H',
+  half: 'H',
+  'half day': 'H',
+  halfday: 'H',
+  l: 'L',
+  leave: 'L',
+  'paid leave': 'L',
+  pl: 'L',
+  cl: 'L',
+  sl: 'L',
+  el: 'L',
+};
+
+const STATUS_BADGE_CLASSES: Record<AttendanceStatus, string> = {
+  P: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  A: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+  H: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+  L: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+  WO: 'bg-[var(--surface-subtle)] text-[var(--ink-muted)]',
+  HO: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
+  F: 'text-[var(--ink-muted)]/50',
+};
+
+function normalizeDate(value: string): string | null {
+  const trimmed = value.trim();
+  const iso = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (iso) {
+    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  }
+  const dmy = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return null;
+}
+
+export function HrmsAttendanceTab({
+  employees,
+  overrides,
+  payrollStatuses,
+  salaryConfig,
+  onCycleAttendance,
+  onImportOverrides,
+}: HrmsAttendanceTabProps) {
+  const months = getRecentMonths(3);
+  const todayKey = getTodayDateKey();
+
+  const [month, setMonth] = useState(months[months.length - 1]);
+  const [deptFilter, setDeptFilter] = useState('All');
+  const [query, setQuery] = useState('');
+  const [uploadPreview, setUploadPreview] = useState<{
+    fileName: string;
+    rows: ParsedRow[];
+  } | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const isLocked = (payrollStatuses[month] ?? 'draft') !== 'draft';
+  const totalDays = daysInMonth(month);
+  const days = Array.from({ length: totalDays }, (_, i) => i + 1);
+
+  const filteredEmployees = employees.filter((e) => {
+    const matchesDept = deptFilter === 'All' || e.dept === deptFilter;
+    const q = query.trim().toLowerCase();
+    const matchesQuery = !q || `${e.name} ${e.id}`.toLowerCase().includes(q);
+    return matchesDept && matchesQuery;
+  });
+
+  function downloadTemplate() {
+    const rows: string[][] = [['Emp ID', 'Date', 'Status']];
+    if (employees.length > 0) {
+      rows.push([employees[0].id, dateKey(month, 2), 'P']);
+      if (employees[1]) {
+        rows.push([employees[1].id, dateKey(month, 3), 'L']);
+      }
+    } else {
+      rows.push(['E101', dateKey(month, 2), 'P']);
+    }
+
+    const csv = rows.map((r) => r.join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `attendance-template-${month}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result ?? '');
+      const rawRows = text
+        .split(/\r?\n/)
+        .map((line) => line.split(',').map((cell) => cell.trim()))
+        .filter((row) => row.some((cell) => cell !== ''));
+
+      if (rawRows.length < 2) {
+        toast.error('CSV file is empty or missing data rows.');
+        return;
+      }
+
+      const headers = rawRows[0].map((h) => h.toLowerCase());
+      const idIdx = headers.findIndex((h) => /^(emp(loyee)?\s*_?id|id|code)$/.test(h));
+      const dateIdx = headers.indexOf('date');
+      const statusIdx = headers.findIndex((h) => h === 'status' || h === 'attendance');
+
+      const parsed: ParsedRow[] = [];
+      const pushRow = (rawId: string, normDate: string | null, rawStatus: string, line: number) => {
+        const emp = employees.find((e) => e.id.toLowerCase() === rawId.trim().toLowerCase());
+        const mapped = STATUS_MAP[rawStatus.trim().toLowerCase()];
+        let error = '';
+
+        if (!emp) error = 'Unknown employee ID';
+        else if (!normDate) error = 'Invalid date';
+        else if (!mapped) error = 'Status must be P / A / H / L';
+        else if (normDate > todayKey) error = 'Future date';
+        else if ((payrollStatuses[normDate.slice(0, 7)] ?? 'draft') !== 'draft') {
+          error = 'Month is locked for payroll';
+        } else if (dayOfWeek(normDate) === 0) error = 'Weekly off (Sunday) — skipped';
+
+        parsed.push({
+          line,
+          id: emp ? emp.id : rawId,
+          name: emp ? emp.name : '—',
+          dateStr: normDate ?? '—',
+          status: mapped ?? rawStatus,
+          error,
+        });
+      };
+
+      if (idIdx > -1 && dateIdx > -1 && statusIdx > -1) {
+        rawRows.slice(1).forEach((row, idx) => {
+          pushRow(row[idIdx] ?? '', normalizeDate(row[dateIdx] ?? ''), row[statusIdx] ?? '', idx + 2);
+        });
+      } else {
+        rawRows.slice(1).forEach((row, idx) => {
+          for (let d = 1; d <= totalDays; d++) {
+            const colIdx = headers.indexOf(String(d));
+            if (colIdx > -1 && (row[colIdx] ?? '').trim() !== '') {
+              pushRow(row[0] ?? '', dateKey(month, d), row[colIdx] ?? '', idx + 2);
+            }
+          }
+        });
+      }
+
+      if (parsed.length === 0) {
+        toast.error('Columns not recognized. Use Emp ID, Date, Status.');
+        return;
+      }
+
+      setUploadPreview({ fileName: file.name, rows: parsed });
+    };
+
+    reader.readAsText(file);
+  }
+
+  function applyUpload() {
+    if (!uploadPreview) return;
+    const next: AttendanceOverrides = {};
+    let count = 0;
+
+    for (const row of uploadPreview.rows) {
+      if (!row.error) {
+        next[`${row.id}|${row.dateStr}`] = { st: row.status as AttendanceStatus };
+        count++;
+      }
+    }
+
+    onImportOverrides(next);
+    setUploadPreview(null);
+    toast.success(`${count} attendance record${count === 1 ? '' : 's'} imported`);
+  }
+
+  const validRows = uploadPreview?.rows.filter((r) => !r.error) ?? [];
+  const invalidRows = uploadPreview?.rows.filter((r) => r.error) ?? [];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <select
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+          className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)]"
+        >
+          {months.map((m) => (
+            <option key={m} value={m}>
+              {formatMonthLabel(m)}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={deptFilter}
+          onChange={(e) => setDeptFilter(e.target.value)}
+          className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)]"
+        >
+          <option value="All">All departments</option>
+          {HRMS_DEPARTMENTS.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search employee…"
+          className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)] min-w-[180px]"
+        />
+
+        <div className="ml-auto flex items-center gap-2">
+          {isLocked && (
+            <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-sky-500/15 text-sky-700 dark:text-sky-300">
+              Locked for payroll
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={downloadTemplate}
+            className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+          >
+            Download CSV template
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="px-3 py-1.5 rounded-md bg-[var(--accent)] text-white text-xs font-medium hover:opacity-90"
+          >
+            Upload CSV
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv"
+            hidden
+            onChange={handleFileChange}
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--ink-muted)]">
+        {(
+          [
+            ['P', 'Present'],
+            ['H', 'Half day'],
+            ['L', 'Paid leave'],
+            ['A', 'Absent (LOP)'],
+            ['WO', 'Weekly off'],
+          ] as Array<[AttendanceStatus, string]>
+        ).map(([code, label]) => (
+          <span key={code} className="inline-flex items-center gap-1.5">
+            <span
+              className={`inline-flex items-center justify-center w-6 h-5 rounded text-[11px] font-semibold ${STATUS_BADGE_CLASSES[code]}`}
+            >
+              {code}
+            </span>
+            {label}
+          </span>
+        ))}
+        <span className="ml-auto">Click any past/today working cell to cycle P → H → L → A</span>
+      </div>
+
+      <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg overflow-auto max-h-[65vh]">
+        <table className="w-full text-xs border-collapse">
+          <thead className="bg-[var(--surface-subtle)] text-[var(--ink-muted)] sticky top-0 z-10">
+            <tr>
+              <th className="text-left px-3 py-2 font-medium sticky left-0 bg-[var(--surface-subtle)] min-w-[175px] z-20">
+                Employee
+              </th>
+              {days.map((d) => {
+                const ds = dateKey(month, d);
+                const isSunday = dayOfWeek(ds) === 0;
+                return (
+                  <th
+                    key={d}
+                    title={ds}
+                    className={`px-1 py-1.5 text-center font-medium min-w-[30px] ${
+                      isSunday ? 'text-rose-600 dark:text-rose-400' : ''
+                    }`}
+                  >
+                    <div>{d}</div>
+                    <div className="text-[10px] opacity-75">{'SMTWTFS'[dayOfWeek(ds)]}</div>
+                  </th>
+                );
+              })}
+              <th className="px-2 py-2 text-center font-medium">P</th>
+              <th className="px-2 py-2 text-center font-medium">L</th>
+              <th className="px-2 py-2 text-center font-medium">A</th>
+              <th className="px-2 py-2 text-center font-medium">LOP</th>
+              <th className="px-2 py-2 text-center font-medium">OT h</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--rule)]">
+            {filteredEmployees.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={days.length + 6}
+                  className="px-4 py-6 text-center text-xs text-[var(--ink-muted)]"
+                >
+                  {employees.length === 0
+                    ? 'No employees added yet. Add staff in the Employees tab first.'
+                    : 'No employees match your filter.'}
+                </td>
+              </tr>
+            ) : (
+              filteredEmployees.map((emp) => {
+                const summary = getMonthlyAttendanceSummary(
+                  emp,
+                  month,
+                  overrides,
+                  salaryConfig.otAfter
+                );
+                return (
+                  <tr key={emp.id}>
+                    <td className="px-3 py-2 sticky left-0 bg-[var(--surface)] z-10 border-r border-[var(--rule)]">
+                      <div className="font-medium text-[var(--ink)]">{emp.name}</div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        {emp.id} · {emp.dept} · {emp.shift}
+                      </div>
+                    </td>
+                    {days.map((d) => {
+                      const ds = dateKey(month, d);
+                      const entry = getAttendanceRecord(emp, ds, overrides);
+                      const editable = 'PHLA'.includes(entry.st) && !isLocked;
+                      const tooltip =
+                        entry.st === 'P' && entry.inT != null
+                          ? `In ${formatHoursMinutes(entry.inT)} · Out ${formatHoursMinutes(entry.out ?? 18)} (${(entry.hrs ?? 0).toFixed(1)}h)`
+                          : ds;
+
+                      return (
+                        <td key={d} className="px-0.5 py-1 text-center">
+                          <button
+                            type="button"
+                            disabled={!editable}
+                            title={tooltip}
+                            onClick={() => editable && onCycleAttendance(emp.id, ds)}
+                            className={`inline-flex items-center justify-center w-6 h-5 rounded text-[11px] font-semibold ${STATUS_BADGE_CLASSES[entry.st]} ${
+                              editable ? 'cursor-pointer hover:ring-1 hover:ring-[var(--accent)]' : 'cursor-default'
+                            }`}
+                          >
+                            {entry.st === 'F' ? '·' : entry.st}
+                          </button>
+                        </td>
+                      );
+                    })}
+                    <td className="px-2 py-2 text-center font-semibold text-[var(--ink)]">
+                      {summary.P}
+                    </td>
+                    <td className="px-2 py-2 text-center text-[var(--ink-secondary)]">
+                      {summary.L}
+                    </td>
+                    <td className="px-2 py-2 text-center text-[var(--ink-secondary)]">
+                      {summary.A}
+                    </td>
+                    <td className="px-2 py-2 text-center font-semibold text-[var(--ink)]">
+                      {summary.lop}
+                    </td>
+                    <td className="px-2 py-2 text-center text-[var(--ink-secondary)]">
+                      {summary.ot}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {uploadPreview && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-5 w-full max-w-xl space-y-4">
+            <div>
+              <h3 className="text-base font-semibold text-[var(--ink)]">Import attendance</h3>
+              <p className="text-xs text-[var(--ink-muted)]">{uploadPreview.fileName}</p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div className="border border-[var(--rule)] rounded-md p-3">
+                <div className="text-xs text-[var(--ink-muted)]">Rows read</div>
+                <div className="text-xl font-semibold text-[var(--ink)]">
+                  {uploadPreview.rows.length}
+                </div>
+              </div>
+              <div className="border border-[var(--rule)] rounded-md p-3">
+                <div className="text-xs text-[var(--ink-muted)]">Ready to apply</div>
+                <div className="text-xl font-semibold text-emerald-600">{validRows.length}</div>
+              </div>
+              <div className="border border-[var(--rule)] rounded-md p-3">
+                <div className="text-xs text-[var(--ink-muted)]">Skipped</div>
+                <div className="text-xl font-semibold text-rose-600">{invalidRows.length}</div>
+              </div>
+            </div>
+
+            {invalidRows.length > 0 && (
+              <div className="max-h-44 overflow-auto border border-[var(--rule)] rounded-md">
+                <table className="w-full text-xs">
+                  <thead className="bg-[var(--surface-subtle)] text-[var(--ink-muted)]">
+                    <tr>
+                      <th className="text-left px-3 py-1.5">Row</th>
+                      <th className="text-left px-3 py-1.5">Employee</th>
+                      <th className="text-left px-3 py-1.5">Date</th>
+                      <th className="text-left px-3 py-1.5">Issue</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--rule)]">
+                    {invalidRows.slice(0, 8).map((r, i) => (
+                      <tr key={i}>
+                        <td className="px-3 py-1.5">{r.line}</td>
+                        <td className="px-3 py-1.5">
+                          {r.id} {r.name}
+                        </td>
+                        <td className="px-3 py-1.5">{r.dateStr}</td>
+                        <td className="px-3 py-1.5 text-rose-600">{r.error}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setUploadPreview(null)}
+                className="px-3 py-1.5 rounded border border-[var(--rule)] text-xs text-[var(--ink-secondary)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={validRows.length === 0}
+                onClick={applyUpload}
+                className="px-3 py-1.5 rounded bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-45"
+              >
+                Apply {validRows.length} records
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

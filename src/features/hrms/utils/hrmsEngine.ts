@@ -1,16 +1,11 @@
-import {
-  dateKey,
-  dayOfWeek,
-  daysInMonth,
-  HRMS_HOLIDAYS,
-  HRMS_TODAY,
-} from './hrmsData';
+import { getTodayDateKey } from '../data/hrmsConfig';
 import type {
   AttendanceEntry,
   CustomSalaryComponent,
   HrmsEmployee,
   SalaryConfig,
-} from './hrmsTypes';
+} from '../types/hrms.types';
+import { dateKey, dayOfWeek, daysInMonth } from './hrmsFormatters';
 
 export type AttendanceOverrides = Record<string, AttendanceEntry>;
 
@@ -50,21 +45,6 @@ export interface PayrollBreakdown {
   lopAmount: number;
 }
 
-function seededRandom(seedValue: number): number {
-  let t = (seedValue + 0x6d2b79f5) | 0;
-  t = Math.imul(t ^ (t >>> 15), t | 1);
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-}
-
-function hashSeed(empId: string, dateStr: string): number {
-  let h = 0;
-  for (const ch of empId + dateStr) {
-    h = (h * 31 + ch.charCodeAt(0)) | 0;
-  }
-  return h;
-}
-
 export function getAttendanceRecord(
   employee: HrmsEmployee,
   dateStr: string,
@@ -80,7 +60,7 @@ export function getAttendanceRecord(
         inT: override.inT ?? (employee.shift === 'Night' ? 20 : 9),
         out: override.out ?? (employee.shift === 'Night' ? 5 : 18),
         hrs: override.hrs ?? 9,
-        late: false,
+        late: Boolean(override.late),
         manual: true,
       };
     }
@@ -95,29 +75,9 @@ export function getAttendanceRecord(
   }
 
   if (dayOfWeek(dateStr) === 0) return { st: 'WO' };
-  if (HRMS_HOLIDAYS[dateStr]) return { st: 'HO' };
-  if (dateStr > HRMS_TODAY) return { st: 'F' };
+  if (dateStr > getTodayDateKey()) return { st: 'F' };
 
-  const seed = hashSeed(employee.id, dateStr);
-  const r = seededRandom(seed);
-  const r2 = seededRandom(seed + 7);
-  const r3 = seededRandom(seed + 13);
-
-  const st = r < 0.84 ? 'P' : r < 0.89 ? 'H' : r < 0.94 ? 'L' : 'A';
-  if (st === 'A' || st === 'L') {
-    return { st, inT: null, out: null, hrs: 0, late: false };
-  }
-
-  const start = employee.shift === 'Night' ? 20 : 9;
-  const inT = start + (r2 * 1.2 - 0.2);
-  const hrs = st === 'H' ? 4.5 : 8 + r3 * 3;
-  return {
-    st,
-    inT,
-    out: (inT + hrs) % 24,
-    hrs,
-    late: r2 > 0.75,
-  };
+  return { st: 'A', inT: null, out: null, hrs: 0, late: false };
 }
 
 export function getMonthlyAttendanceSummary(

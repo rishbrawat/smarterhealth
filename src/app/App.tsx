@@ -13,52 +13,55 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router-dom';
-import { AuthProvider, useAuth } from './features/auth/AuthContext';
-import { AuthScreen } from './features/auth/AuthScreen';
-import { AppShell } from './features/layout/AppShell';
-import { CommandPalette } from './features/layout/CommandPalette';
+import { AuthProvider, useAuth } from '../features/auth/AuthContext';
+import { AuthScreen } from '../features/auth/AuthScreen';
+import { AppShell } from '../features/layout/AppShell';
+import { CommandPalette } from '../features/layout/CommandPalette';
 import {
   defaultRouteForRole,
   pathToSection,
   SECTION_PATHS,
-} from './shared/routing/routes';
-import { ThemeProvider } from './shared/theme/ThemeContext';
+} from '../shared/routing/routes';
+import { ThemeProvider } from '../shared/theme/ThemeContext';
 import type {
   AppSection,
   PatientRecord,
   PreAuthorizationRecord,
   UserRole,
-} from './shared/types/healthcare';
-import { AppToaster } from './shared/ui/AppToaster';
+} from '../shared/types/healthcare';
+import { AppToaster } from '../shared/ui/AppToaster';
 
 const FrontDeskDashboardPage = lazy(() =>
-  import('./features/dashboard/FrontDeskDashboardPage').then((m) => ({
+  import('../features/dashboard/FrontDeskDashboardPage').then((m) => ({
     default: m.FrontDeskDashboardPage,
   }))
 );
 const PatientRegistrationPage = lazy(() =>
-  import('./features/registration/PatientRegistrationPage').then((m) => ({
+  import('../features/registration/PatientRegistrationPage').then((m) => ({
     default: m.PatientRegistrationPage,
   }))
 );
 const PatientDemographicsPage = lazy(() =>
-  import('./features/demographics/PatientDemographicsPage').then((m) => ({
+  import('../features/demographics/PatientDemographicsPage').then((m) => ({
     default: m.PatientDemographicsPage,
   }))
 );
 const PreAuthorizationPage = lazy(() =>
-  import('./features/preauth/PreAuthorizationPage').then((m) => ({
+  import('../features/preauth/PreAuthorizationPage').then((m) => ({
     default: m.PreAuthorizationPage,
   }))
 );
 const AdminUsersPage = lazy(() =>
-  import('./features/roles/AdminUsersPage').then((m) => ({ default: m.AdminUsersPage }))
+  import('../features/roles/AdminUsersPage').then((m) => ({ default: m.AdminUsersPage }))
+);
+const HrmsPage = lazy(() =>
+  import('../features/hrms').then((m) => ({ default: m.HrmsPage }))
 );
 const DoctorOverviewPage = lazy(() =>
-  import('./features/roles/DoctorOverviewPage').then((m) => ({ default: m.DoctorOverviewPage }))
+  import('../features/roles/DoctorOverviewPage').then((m) => ({ default: m.DoctorOverviewPage }))
 );
 const PatientPortalPage = lazy(() =>
-  import('./features/roles/PatientPortalPage').then((m) => ({ default: m.PatientPortalPage }))
+  import('../features/roles/PatientPortalPage').then((m) => ({ default: m.PatientPortalPage }))
 );
 
 function WorkspaceRouteSkeleton() {
@@ -329,6 +332,7 @@ function AppRoutes() {
 
         <Route element={<RequireRole allowed={['Admin']} />}>
           <Route path="/admin/users" element={<AdminUsersPage />} />
+          <Route path="/hrms" element={<HrmsPage />} />
         </Route>
 
         <Route element={<RequireRole allowed={['Patient']} />}>

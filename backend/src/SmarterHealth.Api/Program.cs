@@ -12,6 +12,7 @@ using SmarterHealth.Api.Common;
 using SmarterHealth.Application;
 using SmarterHealth.Application.Abstractions;
 using SmarterHealth.Infrastructure;
+using SmarterHealth.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -124,7 +125,7 @@ builder.Services.AddSwaggerGen(options =>
 });
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-    ?? new[] { "http://localhost:3000" };
+    ?? new[] { "http://localhost:3000", "http://localhost:5173" };
 
 builder.Services.AddCors(options =>
 {
@@ -198,6 +199,13 @@ app.UseCors("SmarterHealthCors");
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+
+if (app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<SmarterHealthDbContext>();
+    await db.Database.EnsureCreatedAsync();
+}
 
 app.MapHealthChecks("/health");
 app.MapControllers();

@@ -7,6 +7,7 @@ export const SECTION_PATHS: Record<AppSection, string> = {
   'pre-authorization': '/pre-authorization',
   'doctor-panel': '/doctor',
   'admin-users': '/admin/users',
+  hrms: '/hrms',
   'patient-portal': '/patient-portal',
 };
 

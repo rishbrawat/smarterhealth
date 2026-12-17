@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
+  BriefcaseBusiness,
   FileCheck2,
   LayoutDashboard,
   LogOut,
@@ -34,6 +35,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'pre-authorization', label: 'Pre-Authorization', icon: FileCheck2, roles: ['FrontDesk', 'Admin', 'Doctor'] },
   { id: 'doctor-panel', label: 'Clinical Overview', icon: Stethoscope, roles: ['Doctor'] },
   { id: 'admin-users', label: 'Staff & Role Access', icon: Shield, roles: ['Admin'] },
+  { id: 'hrms', label: 'HRMS & Payroll', icon: BriefcaseBusiness, roles: ['Admin'] },
   { id: 'patient-portal', label: 'My Health Profile', icon: UserCheck, roles: ['Patient'] },
 ];
 
@@ -43,6 +45,7 @@ const BREADCRUMB_TITLES: Record<AppSection, string> = {
   demographics: 'Patient Demographics',
   'pre-authorization': 'Pre-Authorization',
   'admin-users': 'Staff & Role Access',
+  hrms: 'HRMS & Payroll',
   'doctor-panel': 'Clinical Overview',
   'patient-portal': 'My Health Profile',
 };
