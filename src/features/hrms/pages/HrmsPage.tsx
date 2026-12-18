@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { apiClient, isAbortError } from '../../../shared/api/apiClient';
 import { PageHeader } from '../../../shared/ui/Primitives';
 import { HrmsAttendanceTab } from '../components/HrmsAttendanceTab';
 import { HrmsDashboardTab } from '../components/HrmsDashboardTab';
@@ -27,7 +28,6 @@ import { dayOfWeek } from '../utils/hrmsFormatters';
 const STORAGE_KEY = 'smarterhealth_hrms_state_v1';
 
 interface StoredHrmsState {
-  employees: HrmsEmployee[];
   leaves: HrmsLeaveRequest[];
   overrides: AttendanceOverrides;
   payrollStatuses: Record<string, PayrollStatus>;
@@ -38,14 +38,19 @@ function loadStoredState(): StoredHrmsState {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw) as StoredHrmsState;
+      const parsed = JSON.parse(raw) as Partial<StoredHrmsState>;
+      return {
+        leaves: parsed.leaves ?? [],
+        overrides: parsed.overrides ?? {},
+        payrollStatuses: parsed.payrollStatuses ?? {},
+        punch: parsed.punch ?? null,
+      };
     }
   } catch {
     // Ignore storage read errors
   }
 
   return {
-    employees: [],
     leaves: [],
     overrides: {},
     payrollStatuses: {},
@@ -63,25 +68,56 @@ const TABS: Array<{ id: HrmsTab; label: string }> = [
 ];
 
 export function HrmsPage() {
-  const initial = loadStoredState();
+  const [initial] = useState<StoredHrmsState>(loadStoredState);
   const todayKey = getTodayDateKey();
   const recentMonths = getRecentMonths(3);
+  const payMonth = recentMonths[recentMonths.length - 1];
+  const payrollStatuses = initial.payrollStatuses;
+  const salaryConfig = DEFAULT_SALARY_CONFIG;
 
   const [activeTab, setActiveTab] = useState<HrmsTab>('dashboard');
-  const [employees, setEmployees] = useState<HrmsEmployee[]>(initial.employees);
+  const [employees, setEmployees] = useState<HrmsEmployee[]>([]);
+  const [loadingEmployees, setLoadingEmployees] = useState(true);
   const [leaves, setLeaves] = useState<HrmsLeaveRequest[]>(initial.leaves);
   const [overrides, setOverrides] = useState<AttendanceOverrides>(initial.overrides);
-  const [payMonth] = useState(recentMonths[recentMonths.length - 1]);
-  const [payrollStatuses] = useState<Record<string, PayrollStatus>>(initial.payrollStatuses);
-  const [salaryConfig] = useState(DEFAULT_SALARY_CONFIG);
   const [punch, setPunch] = useState<PunchState | null>(
     initial.punch?.date === todayKey ? initial.punch.state : null
   );
 
   useEffect(() => {
+    const controller = new AbortController();
+    setLoadingEmployees(true);
+    apiClient
+      .getHrmsEmployees(controller.signal)
+      .then((rows) => {
+        setEmployees(
+          rows.map((r) => ({
+            id: r.employeeCode,
+            employeeId: r.employeeId,
+            userId: r.userId,
+            name: r.name,
+            dept: r.dept,
+            role: r.role,
+            shift: r.shift,
+            gross: r.gross,
+          }))
+        );
+      })
+      .catch((err: unknown) => {
+        if (!isAbortError(err)) {
+          toast.error(err instanceof Error ? err.message : 'Failed to load staff directory.');
+        }
+      })
+      .finally(() => {
+        setLoadingEmployees(false);
+      });
+
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
     try {
       const payload: StoredHrmsState = {
-        employees,
         leaves,
         overrides,
         payrollStatuses,
@@ -91,7 +127,7 @@ export function HrmsPage() {
     } catch {
       // Ignore storage write errors
     }
-  }, [employees, leaves, overrides, payrollStatuses, punch, todayKey]);
+  }, [leaves, overrides, payrollStatuses, punch, todayKey]);
 
   function handlePunch(action: 'in' | 'out') {
     const now = new Date();
@@ -155,21 +191,52 @@ export function HrmsPage() {
     );
   }
 
-  function handleSaveEmployee(payload: Omit<HrmsEmployee, 'id'>, existingId?: string) {
-    if (existingId) {
-      setEmployees((prev) =>
-        prev.map((e) => (e.id === existingId ? { ...e, ...payload } : e))
-      );
-      toast.success('Employee updated');
-      return;
-    }
+  async function handleSaveEmployee(
+    payload: Omit<HrmsEmployee, 'id' | 'employeeId' | 'userId'>,
+    existingEmployee?: HrmsEmployee
+  ) {
+    try {
+      if (existingEmployee?.employeeId) {
+        const updated = await apiClient.updateHrmsEmployee(existingEmployee.employeeId, payload);
+        setEmployees((prev) =>
+          prev.map((e) =>
+            e.employeeId === updated.employeeId
+              ? {
+                  id: updated.employeeCode,
+                  employeeId: updated.employeeId,
+                  userId: updated.userId,
+                  name: updated.name,
+                  dept: updated.dept,
+                  role: updated.role,
+                  shift: updated.shift,
+                  gross: updated.gross,
+                }
+              : e
+          )
+        );
+        toast.success('Employee updated');
+        return;
+      }
 
-    const newEmployee: HrmsEmployee = {
-      id: `E${101 + employees.length}`,
-      ...payload,
-    };
-    setEmployees((prev) => [...prev, newEmployee]);
-    toast.success('Employee added');
+      const created = await apiClient.createHrmsEmployee(payload);
+      setEmployees((prev) => [
+        ...prev,
+        {
+          id: created.employeeCode,
+          employeeId: created.employeeId,
+          userId: created.userId,
+          name: created.name,
+          dept: created.dept,
+          role: created.role,
+          shift: created.shift,
+          gross: created.gross,
+        },
+      ]);
+      toast.success('Employee added');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save employee.');
+      throw err;
+    }
   }
 
   function handleCycleAttendance(empId: string, dateStr: string) {
@@ -247,6 +314,7 @@ export function HrmsPage() {
       {activeTab === 'employees' && (
         <HrmsEmployeesTab
           employees={employees}
+          loading={loadingEmployees}
           salaryConfig={salaryConfig}
           onSaveEmployee={handleSaveEmployee}
         />
@@ -265,8 +333,8 @@ export function HrmsPage() {
 
       {(activeTab === 'payroll' || activeTab === 'setup') && (
         <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-6 text-sm text-[var(--ink-secondary)]">
-          This section is queued for the next increment. Use Dashboard, Leave requests, or
-          Employees in the meantime.
+          This section is queued for the next increment. Use Dashboard, Leave requests, Employees,
+          or Attendance in the meantime.
         </div>
       )}
     </div>

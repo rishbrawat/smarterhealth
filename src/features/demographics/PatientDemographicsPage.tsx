@@ -17,7 +17,7 @@ import {
   SegmentedControl,
   SortableHeader,
 } from '../../shared/ui/Primitives';
-import { downloadCsv } from '../../shared/utils/csvExport';
+import { downloadCsv, fetchAllPages, type CsvColumn } from '../../shared/utils/csvExport';
 import { formatEditorialDate } from '../../shared/utils/formatters';
 import { PatientDossierDrawer } from './PatientDossierDrawer';
 
@@ -26,6 +26,24 @@ interface PatientDemographicsPageProps {
   onStartRegistration: () => void;
   onStartPreAuthForPatient: (patient: PatientRecord) => void;
 }
+
+const PATIENT_CSV_COLUMNS: CsvColumn<PatientRecord>[] = [
+  { header: 'MRN', value: (p) => p.mrn },
+  { header: 'First Name', value: (p) => p.firstName },
+  { header: 'Middle Name', value: (p) => p.middleName },
+  { header: 'Last Name', value: (p) => p.lastName },
+  { header: 'Date of Birth', value: (p) => p.dateOfBirth },
+  { header: 'Age', value: (p) => p.age },
+  { header: 'Gender', value: (p) => p.gender },
+  { header: 'Phone', value: (p) => p.phone },
+  { header: 'Email', value: (p) => p.email },
+  { header: 'City', value: (p) => p.city },
+  { header: 'State', value: (p) => p.stateProvince },
+  { header: 'Primary Insurer', value: (p) => p.primaryInsuranceProvider },
+  { header: 'Policy Number', value: (p) => p.insurancePolicyNumber },
+  { header: 'Registration Source', value: (p) => p.registrationSource },
+  { header: 'Registered Date', value: (p) => p.createdAt },
+];
 
 export function PatientDemographicsPage({
   canEdit,
@@ -51,6 +69,8 @@ export function PatientDemographicsPage({
   const [genderFilter, setGenderFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'' | 'Manual' | 'AI'>('');
   const [selected, setSelected] = useState<PatientRecord | null>(null);
+  const [checkedRows, setCheckedRows] = useState<Record<string, PatientRecord>>({});
+  const [exportingAll, setExportingAll] = useState(false);
 
   useEffect(() => {
     const state = location.state as { inspectPatient?: PatientRecord } | null;
@@ -114,29 +134,75 @@ export function PatientDemographicsPage({
     }
   }
 
-  function handleExportCsv() {
-    downloadCsv(
-      'smarterhealth-patients',
-      [
-        { header: 'MRN', value: (p) => p.mrn },
-        { header: 'First Name', value: (p) => p.firstName },
-        { header: 'Middle Name', value: (p) => p.middleName },
-        { header: 'Last Name', value: (p) => p.lastName },
-        { header: 'Date of Birth', value: (p) => p.dateOfBirth },
-        { header: 'Age', value: (p) => p.age },
-        { header: 'Gender', value: (p) => p.gender },
-        { header: 'Phone', value: (p) => p.phone },
-        { header: 'Email', value: (p) => p.email },
-        { header: 'City', value: (p) => p.city },
-        { header: 'State', value: (p) => p.stateProvince },
-        { header: 'Primary Insurer', value: (p) => p.primaryInsuranceProvider },
-        { header: 'Policy Number', value: (p) => p.insurancePolicyNumber },
-        { header: 'Registration Source', value: (p) => p.registrationSource },
-        { header: 'Registered Date', value: (p) => p.createdAt },
-      ],
-      patients
-    );
-    toast.success(`Exported ${patients.length} patient records to CSV.`);
+  const selectedPatients = Object.values(checkedRows);
+  const allOnPageChecked =
+    patients.length > 0 && patients.every((p) => Boolean(checkedRows[p.patientId]));
+
+  function toggleRowChecked(patient: PatientRecord) {
+    setCheckedRows((prev) => {
+      const next = { ...prev };
+      if (next[patient.patientId]) {
+        delete next[patient.patientId];
+      } else {
+        next[patient.patientId] = patient;
+      }
+      return next;
+    });
+  }
+
+  function togglePageChecked() {
+    setCheckedRows((prev) => {
+      const next = { ...prev };
+      if (allOnPageChecked) {
+        patients.forEach((p) => delete next[p.patientId]);
+      } else {
+        patients.forEach((p) => {
+          next[p.patientId] = p;
+        });
+      }
+      return next;
+    });
+  }
+
+  function handleExportSingle(patient: PatientRecord) {
+    downloadCsv(`smarterhealth-patient-${patient.mrn}`, PATIENT_CSV_COLUMNS, [patient]);
+    toast.success(`Exported ${patient.firstName} ${patient.lastName} (${patient.mrn}) to CSV.`);
+  }
+
+  function handleExportSelected() {
+    if (selectedPatients.length === 0) return;
+    downloadCsv('smarterhealth-patients-selected', PATIENT_CSV_COLUMNS, selectedPatients);
+    toast.success(`Exported ${selectedPatients.length} selected patient records to CSV.`);
+  }
+
+  async function handleExportAll() {
+    if (totalCount === 0) return;
+    if (totalPages <= 1 && patients.length === totalCount) {
+      downloadCsv('smarterhealth-patients-all', PATIENT_CSV_COLUMNS, patients);
+      toast.success(`Exported ${patients.length} patient records to CSV.`);
+      return;
+    }
+
+    setExportingAll(true);
+    try {
+      const all = await fetchAllPages((pageNumber) =>
+        apiClient.getPatients({
+          search: search || undefined,
+          gender: genderFilter || undefined,
+          registrationSource: sourceFilter || undefined,
+          sortBy,
+          sortDir,
+          pageNumber,
+          pageSize: 100,
+        })
+      );
+      downloadCsv('smarterhealth-patients-all', PATIENT_CSV_COLUMNS, all);
+      toast.success(`Exported ${all.length} patient records to CSV.`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export patient records.');
+    } finally {
+      setExportingAll(false);
+    }
   }
 
   const hasFilters = Boolean(search || genderFilter || sourceFilter);
@@ -149,15 +215,36 @@ export function PatientDemographicsPage({
           title="Patient Demographics"
           subtitle="Search, view, and update patient identity, age, contact, residential, emergency, and insurance records."
           actions={
-            <button
-              type="button"
-              disabled={patients.length === 0}
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] bg-[var(--surface)] border border-[var(--rule-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-45 rounded-sm transition-colors whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export CSV</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedPatients.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleExportSelected}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white bg-[var(--accent-cta)] hover:bg-[var(--accent-cta-hover)] rounded-sm transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export Selected ({selectedPatients.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCheckedRows({})}
+                    className="px-2.5 py-2 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                  >
+                    Clear
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                disabled={totalCount === 0 || exportingAll}
+                onClick={() => void handleExportAll()}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] bg-[var(--surface)] border border-[var(--rule-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-45 rounded-sm transition-colors whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{exportingAll ? 'Exporting…' : `Export All (${totalCount})`}</span>
+              </button>
+            </div>
           }
         />
 
@@ -248,6 +335,15 @@ export function PatientDemographicsPage({
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)]/70 text-[11px] font-medium text-[var(--ink-muted)]">
+                      <th className="py-3 pl-5 pr-2 w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all patients on page"
+                          checked={allOnPageChecked}
+                          onChange={togglePageChecked}
+                          className="accent-[var(--accent)] cursor-pointer"
+                        />
+                      </th>
                       <SortableHeader
                         label="MRN"
                         field="mrn"
@@ -293,6 +389,18 @@ export function PatientDemographicsPage({
                         onClick={() => setSelected(p)}
                         className="hover:bg-[var(--surface-hover)] cursor-pointer transition-colors"
                       >
+                        <td
+                          className="py-3 pl-5 pr-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${p.firstName} ${p.lastName}`}
+                            checked={Boolean(checkedRows[p.patientId])}
+                            onChange={() => toggleRowChecked(p)}
+                            className="accent-[var(--accent)] cursor-pointer"
+                          />
+                        </td>
                         <td className="py-3 px-5 font-mono text-xs tabular-nums font-medium text-[var(--accent)] whitespace-nowrap">
                           {p.mrn}
                         </td>
@@ -332,9 +440,16 @@ export function PatientDemographicsPage({
                           {formatEditorialDate(p.createdAt)}
                         </td>
                         <td
-                          className="py-3 px-5 text-right whitespace-nowrap"
+                          className="py-3 px-5 text-right whitespace-nowrap space-x-3"
                           onClick={(e) => e.stopPropagation()}
                         >
+                          <button
+                            type="button"
+                            onClick={() => handleExportSingle(p)}
+                            className="text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:underline"
+                          >
+                            CSV
+                          </button>
                           <button
                             type="button"
                             onClick={() => setSelected(p)}

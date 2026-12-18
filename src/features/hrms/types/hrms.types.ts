@@ -12,6 +12,8 @@ export type HrmsTab = 'dashboard' | 'attendance' | 'leave' | 'payroll' | 'setup'
 
 export interface HrmsEmployee {
   id: string;
+  employeeId?: number;
+  userId?: string | null;
   name: string;
   dept: string;
   role: string;

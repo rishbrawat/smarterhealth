@@ -19,7 +19,7 @@ import {
   SegmentedControl,
   SortableHeader,
 } from '../../shared/ui/Primitives';
-import { downloadCsv } from '../../shared/utils/csvExport';
+import { downloadCsv, fetchAllPages, type CsvColumn } from '../../shared/utils/csvExport';
 import {
   formatEditorialDate,
   preAuthStatusInk,
@@ -35,6 +35,24 @@ interface PreAuthorizationPageProps {
 }
 
 type StatusFilter = '' | PreAuthStatus;
+
+const PREAUTH_CSV_COLUMNS: CsvColumn<PreAuthorizationRecord>[] = [
+  { header: 'Reference', value: (r) => r.referenceNumber },
+  { header: 'Patient MRN', value: (r) => r.patientMRN },
+  { header: 'Patient Name', value: (r) => r.patientName },
+  { header: 'Insurance Provider', value: (r) => r.insuranceProvider },
+  { header: 'Policy Number', value: (r) => r.policyNumber },
+  { header: 'Diagnosis Code', value: (r) => r.diagnosisCode },
+  { header: 'Diagnosis Description', value: (r) => r.diagnosisDescription },
+  { header: 'Procedure Code', value: (r) => r.procedureCode },
+  { header: 'Procedure Description', value: (r) => r.procedureDescription },
+  { header: 'Service Date', value: (r) => r.requestedServiceDate },
+  { header: 'Urgency', value: (r) => r.urgencyLevel },
+  { header: 'Status', value: (r) => r.status },
+  { header: 'Estimated Cost', value: (r) => r.estimatedCost },
+  { header: 'Payer Auth Code', value: (r) => r.payerAuthorizationCode },
+  { header: 'Submitted At', value: (r) => r.createdAt },
+];
 
 export function PreAuthorizationPage({
   canCreate,
@@ -63,6 +81,8 @@ export function PreAuthorizationPage({
   const [prefillPatient, setPrefillPatient] = useState<PatientRecord | null>(null);
   const [showComposer, setShowComposer] = useState(false);
   const [selected, setSelected] = useState<PreAuthorizationRecord | null>(null);
+  const [checkedRows, setCheckedRows] = useState<Record<string, PreAuthorizationRecord>>({});
+  const [exportingAll, setExportingAll] = useState(false);
 
   useEffect(() => {
     const state = location.state as {
@@ -142,29 +162,74 @@ export function PreAuthorizationPage({
     }
   }
 
-  function handleExportCsv() {
-    downloadCsv(
-      'smarterhealth-preauth',
-      [
-        { header: 'Reference', value: (r) => r.referenceNumber },
-        { header: 'Patient MRN', value: (r) => r.patientMRN },
-        { header: 'Patient Name', value: (r) => r.patientName },
-        { header: 'Insurance Provider', value: (r) => r.insuranceProvider },
-        { header: 'Policy Number', value: (r) => r.policyNumber },
-        { header: 'Diagnosis Code', value: (r) => r.diagnosisCode },
-        { header: 'Diagnosis Description', value: (r) => r.diagnosisDescription },
-        { header: 'Procedure Code', value: (r) => r.procedureCode },
-        { header: 'Procedure Description', value: (r) => r.procedureDescription },
-        { header: 'Service Date', value: (r) => r.requestedServiceDate },
-        { header: 'Urgency', value: (r) => r.urgencyLevel },
-        { header: 'Status', value: (r) => r.status },
-        { header: 'Estimated Cost', value: (r) => r.estimatedCost },
-        { header: 'Payer Auth Code', value: (r) => r.payerAuthorizationCode },
-        { header: 'Submitted At', value: (r) => r.createdAt },
-      ],
-      records
-    );
-    toast.success(`Exported ${records.length} pre-authorization records to CSV.`);
+  const selectedRecords = Object.values(checkedRows);
+  const allOnPageChecked =
+    records.length > 0 && records.every((r) => Boolean(checkedRows[r.preAuthId]));
+
+  function toggleRowChecked(item: PreAuthorizationRecord) {
+    setCheckedRows((prev) => {
+      const next = { ...prev };
+      if (next[item.preAuthId]) {
+        delete next[item.preAuthId];
+      } else {
+        next[item.preAuthId] = item;
+      }
+      return next;
+    });
+  }
+
+  function togglePageChecked() {
+    setCheckedRows((prev) => {
+      const next = { ...prev };
+      if (allOnPageChecked) {
+        records.forEach((r) => delete next[r.preAuthId]);
+      } else {
+        records.forEach((r) => {
+          next[r.preAuthId] = r;
+        });
+      }
+      return next;
+    });
+  }
+
+  function handleExportSingle(item: PreAuthorizationRecord) {
+    downloadCsv(`smarterhealth-preauth-${item.referenceNumber}`, PREAUTH_CSV_COLUMNS, [item]);
+    toast.success(`Exported ${item.referenceNumber} to CSV.`);
+  }
+
+  function handleExportSelected() {
+    if (selectedRecords.length === 0) return;
+    downloadCsv('smarterhealth-preauth-selected', PREAUTH_CSV_COLUMNS, selectedRecords);
+    toast.success(`Exported ${selectedRecords.length} selected pre-authorization records to CSV.`);
+  }
+
+  async function handleExportAll() {
+    if (totalCount === 0) return;
+    if (totalPages <= 1 && records.length === totalCount) {
+      downloadCsv('smarterhealth-preauth-all', PREAUTH_CSV_COLUMNS, records);
+      toast.success(`Exported ${records.length} pre-authorization records to CSV.`);
+      return;
+    }
+
+    setExportingAll(true);
+    try {
+      const all = await fetchAllPages((pageNumber) =>
+        apiClient.getPreAuthorizations({
+          status: statusFilter || undefined,
+          search: search || undefined,
+          sortBy,
+          sortDir,
+          pageNumber,
+          pageSize: 100,
+        })
+      );
+      downloadCsv('smarterhealth-preauth-all', PREAUTH_CSV_COLUMNS, all);
+      toast.success(`Exported ${all.length} pre-authorization records to CSV.`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export pre-authorization records.');
+    } finally {
+      setExportingAll(false);
+    }
   }
 
   const hasFilters = Boolean(search || statusFilter);
@@ -178,14 +243,33 @@ export function PreAuthorizationPage({
           subtitle="Initiate payer authorization requests, document ICD-10 and CPT medical necessity, and track determination milestones."
           actions={
             <>
+              {selectedRecords.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleExportSelected}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--ink)] bg-[var(--surface)] border border-[var(--accent)] hover:bg-[var(--surface-hover)] rounded-sm transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export Selected ({selectedRecords.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCheckedRows({})}
+                    className="px-2 py-2 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                  >
+                    Clear
+                  </button>
+                </>
+              )}
               <button
                 type="button"
-                disabled={records.length === 0}
-                onClick={handleExportCsv}
+                disabled={totalCount === 0 || exportingAll}
+                onClick={() => void handleExportAll()}
                 className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] bg-[var(--surface)] border border-[var(--rule-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-45 rounded-sm transition-colors whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Export CSV</span>
+                <span>{exportingAll ? 'Exporting…' : `Export All (${totalCount})`}</span>
               </button>
               {canCreate && (
                 <button
@@ -302,6 +386,15 @@ export function PreAuthorizationPage({
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)]/70 text-[11px] font-medium text-[var(--ink-muted)]">
+                      <th className="py-3 pl-5 pr-2 w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all requests on page"
+                          checked={allOnPageChecked}
+                          onChange={togglePageChecked}
+                          className="accent-[var(--accent)] cursor-pointer"
+                        />
+                      </th>
                       <SortableHeader
                         label="Reference"
                         field="referenceNumber"
@@ -347,6 +440,18 @@ export function PreAuthorizationPage({
                         onClick={() => setSelected(item)}
                         className="hover:bg-[var(--surface-hover)] cursor-pointer transition-colors"
                       >
+                        <td
+                          className="py-3 pl-5 pr-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${item.referenceNumber}`}
+                            checked={Boolean(checkedRows[item.preAuthId])}
+                            onChange={() => toggleRowChecked(item)}
+                            className="accent-[var(--accent)] cursor-pointer"
+                          />
+                        </td>
                         <td className="py-3 px-5 font-mono text-xs tabular-nums font-medium text-[var(--accent)] whitespace-nowrap">
                           <div>{item.referenceNumber}</div>
                           {item.payerAuthorizationCode && (
@@ -393,9 +498,16 @@ export function PreAuthorizationPage({
                           {item.status}
                         </td>
                         <td
-                          className="py-3 px-5 text-right whitespace-nowrap"
+                          className="py-3 px-5 text-right whitespace-nowrap space-x-3"
                           onClick={(e) => e.stopPropagation()}
                         >
+                          <button
+                            type="button"
+                            onClick={() => handleExportSingle(item)}
+                            className="text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] hover:underline"
+                          >
+                            CSV
+                          </button>
                           <button
                             type="button"
                             onClick={() => setSelected(item)}

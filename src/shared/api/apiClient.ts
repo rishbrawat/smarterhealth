@@ -130,6 +130,18 @@ async function httpRequest<T>(
   return data as T;
 }
 
+function buildQueryString(params?: Record<string, string | number | undefined>): string {
+  if (!params) return '';
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== '') {
+      qs.set(key, String(value));
+    }
+  }
+  const query = qs.toString();
+  return query ? `?${query}` : '';
+}
+
 export const apiClient = {
   getAuthStatus: () => httpRequest<{ hasRegisteredUsers: boolean }>('/api/auth/status'),
 
@@ -177,18 +189,10 @@ export const apiClient = {
       pageSize?: number;
     },
     signal?: AbortSignal
-  ) => {
-    const qs = new URLSearchParams();
-    if (params?.search) qs.set('search', params.search);
-    if (params?.gender) qs.set('gender', params.gender);
-    if (params?.registrationSource) qs.set('registrationSource', params.registrationSource);
-    if (params?.sortBy) qs.set('sortBy', params.sortBy);
-    if (params?.sortDir) qs.set('sortDir', params.sortDir);
-    if (params?.pageNumber) qs.set('pageNumber', String(params.pageNumber));
-    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return httpRequest<PagedResult<PatientRecord>>(`/api/patients${suffix}`, { signal });
-  },
+  ) =>
+    httpRequest<PagedResult<PatientRecord>>(`/api/patients${buildQueryString(params)}`, {
+      signal,
+    }),
 
   createPatient: (payload: PatientUpsertPayload) =>
     httpRequest<PatientRecord>('/api/patients', {
@@ -228,20 +232,11 @@ export const apiClient = {
       pageSize?: number;
     },
     signal?: AbortSignal
-  ) => {
-    const qs = new URLSearchParams();
-    if (params?.status) qs.set('status', params.status);
-    if (params?.patientId) qs.set('patientId', params.patientId);
-    if (params?.search) qs.set('search', params.search);
-    if (params?.sortBy) qs.set('sortBy', params.sortBy);
-    if (params?.sortDir) qs.set('sortDir', params.sortDir);
-    if (params?.pageNumber) qs.set('pageNumber', String(params.pageNumber));
-    if (params?.pageSize) qs.set('pageSize', String(params.pageSize));
-    const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return httpRequest<PagedResult<PreAuthorizationRecord>>(`/api/pre-authorizations${suffix}`, {
-      signal,
-    });
-  },
+  ) =>
+    httpRequest<PagedResult<PreAuthorizationRecord>>(
+      `/api/pre-authorizations${buildQueryString(params)}`,
+      { signal }
+    ),
 
   createPreAuthorization: (payload: CreatePreAuthPayload) =>
     httpRequest<PreAuthorizationRecord>('/api/pre-authorizations', {
@@ -266,6 +261,65 @@ export const apiClient = {
     ),
 
   getAdminUsers: (signal?: AbortSignal) => httpRequest<AuthUser[]>('/api/admin/users', { signal }),
+
+  getHrmsEmployees: (signal?: AbortSignal) =>
+    httpRequest<
+      Array<{
+        employeeId: number;
+        employeeCode: string;
+        name: string;
+        dept: string;
+        role: string;
+        shift: 'Day' | 'Night';
+        gross: number;
+        userId: string | null;
+      }>
+    >('/api/hrms/employees', { signal }),
+
+  createHrmsEmployee: (payload: {
+    name: string;
+    dept: string;
+    role: string;
+    shift: 'Day' | 'Night';
+    gross: number;
+  }) =>
+    httpRequest<{
+      employeeId: number;
+      employeeCode: string;
+      name: string;
+      dept: string;
+      role: string;
+      shift: 'Day' | 'Night';
+      gross: number;
+      userId: string | null;
+    }>('/api/hrms/employees', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateHrmsEmployee: (
+    employeeId: number,
+    payload: {
+      name: string;
+      dept: string;
+      role: string;
+      shift: 'Day' | 'Night';
+      gross: number;
+    }
+  ) =>
+    httpRequest<{
+      employeeId: number;
+      employeeCode: string;
+      name: string;
+      dept: string;
+      role: string;
+      shift: 'Day' | 'Night';
+      gross: number;
+      userId: string | null;
+    }>(`/api/hrms/employees/${employeeId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
 
   getPatientPortalMe: (signal?: AbortSignal) =>
     httpRequest<{

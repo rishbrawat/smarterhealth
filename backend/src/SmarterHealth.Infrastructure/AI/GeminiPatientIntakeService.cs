@@ -20,10 +20,14 @@ public sealed class GeminiPatientIntakeService(
 
     private static readonly string[] DefaultFallbackModels =
     [
-        "gemini-4-hydrogen",
+        "gemini-3.5-flash-lite",
         "gemini-3.8-flash",
-        "gemini-3.5-flash-lite"
+        "gemini-2.5-flash"
     ];
+
+    private static readonly TimeSpan PerAttemptTimeout = TimeSpan.FromSeconds(12);
+
+    private static readonly object ExtractionResponseSchema = BuildResponseSchema();
 
     private static readonly HashSet<string> AllowedMimes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -76,7 +80,11 @@ public sealed class GeminiPatientIntakeService(
         var payloadJson = JsonSerializer.Serialize(new
         {
             contents = new[] { new { parts } },
-            generationConfig = new { responseMimeType = "application/json" }
+            generationConfig = new
+            {
+                responseMimeType = "application/json",
+                responseSchema = ExtractionResponseSchema
+            }
         });
 
         var client = httpClientFactory.CreateClient("GeminiClient");
@@ -89,11 +97,13 @@ public sealed class GeminiPatientIntakeService(
             using var requestMessage = new HttpRequestMessage(HttpMethod.Post, endpoint);
             requestMessage.Headers.Add("x-goog-api-key", apiKey);
             requestMessage.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attemptCts.CancelAfter(PerAttemptTimeout);
 
             try
             {
-                using var response = await client.SendAsync(requestMessage, ct);
-                var body = await response.Content.ReadAsStringAsync(ct);
+                using var response = await client.SendAsync(requestMessage, attemptCts.Token);
+                var body = await response.Content.ReadAsStringAsync(attemptCts.Token);
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -155,6 +165,38 @@ public sealed class GeminiPatientIntakeService(
 
     private static bool IsFallbackStatus(int statusCode) =>
         statusCode is 404 or 408 or 429 or 500 or 502 or 503 or 504;
+
+    private static object BuildResponseSchema()
+    {
+        string[] nullableStrings =
+        [
+            "firstName", "middleName", "lastName", "dateOfBirth", "gender", "maritalStatus",
+            "preferredLanguage", "bloodGroup", "phone", "alternatePhone", "email",
+            "addressLine1", "addressLine2", "city", "stateProvince", "postalCode", "country",
+            "emergencyContactName", "emergencyContactPhone", "emergencyContactRelation",
+            "allergies", "primaryInsuranceProvider", "insurancePolicyNumber", "insuranceGroupNumber",
+            "extractionNotes"
+        ];
+
+        var properties = new Dictionary<string, object>();
+        foreach (var field in nullableStrings)
+        {
+            properties[field] = new { type = "STRING", nullable = true };
+        }
+
+        properties["missingFields"] = new
+        {
+            type = "ARRAY",
+            items = new { type = "STRING" }
+        };
+
+        return new
+        {
+            type = "OBJECT",
+            properties,
+            required = new[] { "missingFields", "extractionNotes" }
+        };
+    }
 
     private static string ExtractApiError(string body)
     {

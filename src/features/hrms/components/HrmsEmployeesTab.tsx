@@ -6,23 +6,51 @@ import { formatInr } from '../utils/hrmsFormatters';
 
 interface HrmsEmployeesTabProps {
   employees: HrmsEmployee[];
+  loading?: boolean;
   salaryConfig: SalaryConfig;
-  onSaveEmployee: (employee: Omit<HrmsEmployee, 'id'>, existingId?: string) => void;
+  onSaveEmployee: (
+    employee: Omit<HrmsEmployee, 'id' | 'employeeId' | 'userId'>,
+    existingEmployee?: HrmsEmployee
+  ) => Promise<void>;
 }
+
+const STANDARD_ROLES = ['Doctor', 'FrontDesk', 'Admin'];
 
 export function HrmsEmployeesTab({
   employees,
+  loading = false,
   salaryConfig,
   onSaveEmployee,
 }: HrmsEmployeesTabProps) {
+  const [roleFilter, setRoleFilter] = useState('All');
+  const [deptFilter, setDeptFilter] = useState('All');
+  const [search, setSearch] = useState('');
+
   const [editing, setEditing] = useState<HrmsEmployee | null>(null);
   const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const [name, setName] = useState('');
   const [role, setRole] = useState('');
   const [dept, setDept] = useState('Nursing');
   const [shift, setShift] = useState<ShiftType>('Day');
   const [gross, setGross] = useState('30000');
+
+  const roleOptions = Array.from(
+    new Set([...STANDARD_ROLES, ...employees.map((e) => e.role).filter(Boolean)])
+  );
+  const deptOptions = Array.from(
+    new Set([...HRMS_DEPARTMENTS, ...employees.map((e) => e.dept).filter(Boolean)])
+  );
+
+  const filteredEmployees = employees.filter((e) => {
+    const matchesRole = roleFilter === 'All' || e.role.toLowerCase() === roleFilter.toLowerCase();
+    const matchesDept = deptFilter === 'All' || e.dept.toLowerCase() === deptFilter.toLowerCase();
+    const q = search.trim().toLowerCase();
+    const matchesQuery =
+      !q || `${e.name} ${e.id} ${e.role} ${e.dept}`.toLowerCase().includes(q);
+    return matchesRole && matchesDept && matchesQuery;
+  });
 
   function openCreate() {
     setEditing(null);
@@ -49,7 +77,7 @@ export function HrmsEmployeesTab({
     setEditing(null);
   }
 
-  function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     const numericGross = Number(gross);
     if (!name.trim() || !(numericGross > 0)) {
@@ -57,34 +85,79 @@ export function HrmsEmployeesTab({
       return;
     }
 
-    onSaveEmployee(
-      {
-        name: name.trim(),
-        role: role.trim() || 'Staff',
-        dept,
-        shift,
-        gross: numericGross,
-      },
-      editing?.id
-    );
-    closeModal();
+    setSaving(true);
+    try {
+      await onSaveEmployee(
+        {
+          name: name.trim(),
+          role: role.trim() || 'Staff',
+          dept,
+          shift,
+          gross: numericGross,
+        },
+        editing ?? undefined
+      );
+      closeModal();
+    } finally {
+      setSaving(false);
+    }
   }
 
   const specialPct = 100 - salaryConfig.basic - salaryConfig.hra;
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <p className="text-xs text-[var(--ink-secondary)]">
-          Showing {employees.length} staff members and their monthly salary breakup.
-        </p>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="px-3 py-1.5 rounded-md bg-[var(--accent)] text-white text-xs font-medium hover:opacity-90"
+      <div className="flex flex-wrap items-center gap-2.5">
+        <select
+          aria-label="Filter by role category"
+          value={roleFilter}
+          onChange={(ev) => setRoleFilter(ev.target.value)}
+          className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)]"
         >
-          + Add employee
-        </button>
+          <option value="All">All categories</option>
+          {roleOptions.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Filter by department"
+          value={deptFilter}
+          onChange={(ev) => setDeptFilter(ev.target.value)}
+          className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)]"
+        >
+          <option value="All">All departments</option>
+          {deptOptions.map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+
+        <input
+          type="search"
+          value={search}
+          onChange={(ev) => setSearch(ev.target.value)}
+          placeholder="Search staff…"
+          className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)] min-w-[180px]"
+        />
+
+        <div className="ml-auto flex items-center gap-3">
+          <span className="text-xs text-[var(--ink-secondary)]">
+            {loading
+              ? 'Loading staff…'
+              : `Showing ${filteredEmployees.length} of ${employees.length} staff`}
+          </span>
+          <button
+            type="button"
+            onClick={openCreate}
+            className="px-3 py-1.5 rounded-md bg-[var(--accent)] text-white text-xs font-medium hover:opacity-90"
+          >
+            + Add employee
+          </button>
+        </div>
       </div>
 
       <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg overflow-hidden">
@@ -95,7 +168,7 @@ export function HrmsEmployeesTab({
                 <th className="text-left px-4 py-2.5 font-medium">ID</th>
                 <th className="text-left px-4 py-2.5 font-medium">Name</th>
                 <th className="text-left px-4 py-2.5 font-medium">Department</th>
-                <th className="text-left px-4 py-2.5 font-medium">Role</th>
+                <th className="text-left px-4 py-2.5 font-medium">Category / Role</th>
                 <th className="text-left px-4 py-2.5 font-medium">Shift</th>
                 <th className="text-right px-4 py-2.5 font-medium">Monthly gross</th>
                 <th className="text-right px-4 py-2.5 font-medium">Basic</th>
@@ -105,36 +178,57 @@ export function HrmsEmployeesTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--rule)]">
-              {employees.map((e) => (
-                <tr key={e.id}>
-                  <td className="px-4 py-2.5 font-mono text-xs text-[var(--ink-muted)]">{e.id}</td>
-                  <td className="px-4 py-2.5 font-medium text-[var(--ink)]">{e.name}</td>
-                  <td className="px-4 py-2.5 text-[var(--ink-secondary)]">{e.dept}</td>
-                  <td className="px-4 py-2.5 text-[var(--ink-secondary)]">{e.role}</td>
-                  <td className="px-4 py-2.5 text-[var(--ink-secondary)]">{e.shift}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink)]">
-                    {formatInr(e.gross)}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                    {formatInr((e.gross * salaryConfig.basic) / 100)}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                    {formatInr((e.gross * salaryConfig.hra) / 100)}
-                  </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                    {formatInr((e.gross * specialPct) / 100)}
-                  </td>
-                  <td className="px-4 py-2.5 text-right">
-                    <button
-                      type="button"
-                      onClick={() => openEdit(e)}
-                      className="px-2.5 py-1 rounded border border-[var(--rule)] text-xs text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
-                    >
-                      Edit
-                    </button>
+              {filteredEmployees.length === 0 ? (
+                <tr>
+                  <td colSpan={10} className="px-4 py-6 text-center text-xs text-[var(--ink-muted)]">
+                    {loading
+                      ? 'Loading staff directory…'
+                      : 'No staff members match the selected category or search.'}
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filteredEmployees.map((e) => (
+                  <tr key={e.id}>
+                    <td className="px-4 py-2.5 font-mono text-xs text-[var(--ink-muted)]">
+                      {e.id}
+                    </td>
+                    <td className="px-4 py-2.5 font-medium text-[var(--ink)]">
+                      <div>{e.name}</div>
+                      {e.userId && (
+                        <div className="text-[11px] text-[var(--ink-muted)]">Portal account</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-[var(--ink-secondary)]">{e.dept}</td>
+                    <td className="px-4 py-2.5">
+                      <span className="px-2 py-0.5 rounded-full text-xs bg-[var(--surface-subtle)] text-[var(--ink-secondary)]">
+                        {e.role}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-[var(--ink-secondary)]">{e.shift}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink)]">
+                      {formatInr(e.gross)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
+                      {formatInr((e.gross * salaryConfig.basic) / 100)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
+                      {formatInr((e.gross * salaryConfig.hra) / 100)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
+                      {formatInr((e.gross * specialPct) / 100)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(e)}
+                        className="px-2.5 py-1 rounded border border-[var(--rule)] text-xs text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                      >
+                        Edit
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -143,7 +237,7 @@ export function HrmsEmployeesTab({
       {(creating || editing) && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form
-            onSubmit={handleSubmit}
+            onSubmit={(ev) => void handleSubmit(ev)}
             className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-5 w-full max-w-lg space-y-4"
           >
             <h3 className="text-base font-semibold text-[var(--ink)]">
@@ -159,10 +253,11 @@ export function HrmsEmployeesTab({
                 />
               </label>
               <label className="text-xs text-[var(--ink-secondary)] space-y-1">
-                <span>Designation</span>
+                <span>Category / Designation</span>
                 <input
                   value={role}
                   onChange={(ev) => setRole(ev.target.value)}
+                  placeholder="e.g. Doctor, FrontDesk, Staff Nurse"
                   className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
                 />
               </label>
@@ -173,7 +268,7 @@ export function HrmsEmployeesTab({
                   onChange={(ev) => setDept(ev.target.value)}
                   className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
                 >
-                  {HRMS_DEPARTMENTS.map((d) => (
+                  {deptOptions.map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>
@@ -212,9 +307,10 @@ export function HrmsEmployeesTab({
               </button>
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded bg-[var(--accent)] text-white text-xs font-medium"
+                disabled={saving}
+                className="px-3 py-1.5 rounded bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50"
               >
-                Save
+                {saving ? 'Saving…' : 'Save'}
               </button>
             </div>
           </form>

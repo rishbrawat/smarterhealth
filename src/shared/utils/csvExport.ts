@@ -36,3 +36,15 @@ export function downloadCsv<T>(filenamePrefix: string, columns: CsvColumn<T>[], 
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export async function fetchAllPages<T>(
+  fetchPage: (pageNumber: number) => Promise<{ items: T[]; totalPages: number }>
+): Promise<T[]> {
+  const first = await fetchPage(1);
+  if (first.totalPages <= 1) return first.items;
+
+  const rest = await Promise.all(
+    Array.from({ length: first.totalPages - 1 }, (_, i) => fetchPage(i + 2))
+  );
+  return [first, ...rest].flatMap((page) => page.items);
+}

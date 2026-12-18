@@ -22,3 +22,4 @@ backend/src/SmarterHealth.Api/appsettings.json
 # OS & editor files
 .DS_Store
 Thumbs.db
+start.txt
