@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiClient, isAbortError } from '../../../shared/api/apiClient';
 import { PageHeader } from '../../../shared/ui/Primitives';
+import { HrmsAiAssistant } from '../components/HrmsAiAssistant';
 import { HrmsAttendanceTab } from '../components/HrmsAttendanceTab';
 import { HrmsDashboardTab } from '../components/HrmsDashboardTab';
 import { HrmsEmployeesTab } from '../components/HrmsEmployeesTab';
 import { HrmsLeaveTab } from '../components/HrmsLeaveTab';
+import { HrmsPayrollTab } from '../components/HrmsPayrollTab';
+import { HrmsSalarySetupTab } from '../components/HrmsSalarySetupTab';
+import type { LocalAiAction } from '../utils/hrmsAiUtils';
 import {
   DEFAULT_SALARY_CONFIG,
   getRecentMonths,
@@ -13,11 +18,13 @@ import {
 } from '../data/hrmsConfig';
 import type {
   AttendanceStatus,
+  CustomPayComponent,
   HrmsEmployee,
   HrmsLeaveRequest,
   HrmsTab,
   PayrollStatus,
   PunchState,
+  SalaryConfig,
 } from '../types/hrms.types';
 import {
   getAttendanceRecord,
@@ -71,9 +78,13 @@ export function HrmsPage() {
   const [initial] = useState<StoredHrmsState>(loadStoredState);
   const todayKey = getTodayDateKey();
   const recentMonths = getRecentMonths(3);
-  const payMonth = recentMonths[recentMonths.length - 1];
-  const payrollStatuses = initial.payrollStatuses;
-  const salaryConfig = DEFAULT_SALARY_CONFIG;
+  const [payMonth, setPayMonth] = useState<string>(recentMonths[recentMonths.length - 1]);
+  const [payrollStatuses, setPayrollStatuses] = useState<Record<string, PayrollStatus>>(
+    initial.payrollStatuses
+  );
+  const [salaryConfig, setSalaryConfig] = useState<SalaryConfig>(DEFAULT_SALARY_CONFIG);
+  const [customComponents, setCustomComponents] = useState<CustomPayComponent[]>([]);
+  const [aiOpen, setAiOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<HrmsTab>('dashboard');
   const [employees, setEmployees] = useState<HrmsEmployee[]>([]);
@@ -287,6 +298,14 @@ export function HrmsPage() {
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setAiOpen(true)}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-[#2DA995] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#1f8474]"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          AI Agent & Utils
+        </button>
       </div>
 
       {activeTab === 'dashboard' && (
@@ -331,12 +350,84 @@ export function HrmsPage() {
         />
       )}
 
-      {(activeTab === 'payroll' || activeTab === 'setup') && (
-        <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-6 text-sm text-[var(--ink-secondary)]">
-          This section is queued for the next increment. Use Dashboard, Leave requests, Employees,
-          or Attendance in the meantime.
-        </div>
+      {activeTab === 'payroll' && (
+        <HrmsPayrollTab
+          employees={employees}
+          months={recentMonths}
+          payMonth={payMonth}
+          todayKey={todayKey}
+          payrollStatuses={payrollStatuses}
+          salaryConfig={salaryConfig}
+          customComponents={customComponents}
+          overrides={overrides}
+          onChangePayMonth={setPayMonth}
+          onSetPayrollStatus={(m, st) => {
+            setPayrollStatuses((prev) => ({ ...prev, [m]: st }));
+            toast.success(`Payroll status updated to ${st}`);
+          }}
+        />
       )}
+
+      {activeTab === 'setup' && (
+        <HrmsSalarySetupTab
+          employees={employees}
+          payMonth={payMonth}
+          todayKey={todayKey}
+          salaryConfig={salaryConfig}
+          customComponents={customComponents}
+          overrides={overrides}
+          onUpdateConfig={(patch) => {
+            setSalaryConfig((prev) => ({ ...prev, ...patch }));
+            toast.success('Salary rule updated');
+          }}
+          onResetConfig={() => {
+            setSalaryConfig(DEFAULT_SALARY_CONFIG);
+            toast.success('Reset to defaults');
+          }}
+          onAddCustomComponent={(comp) => {
+            setCustomComponents((prev) => [...prev, comp]);
+            toast.success('Component added – now on every payslip');
+          }}
+          onRemoveCustomComponent={(idx) => {
+            setCustomComponents((prev) => prev.filter((_, i) => i !== idx));
+          }}
+        />
+      )}
+
+      <HrmsAiAssistant
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        employees={employees}
+        leaves={leaves}
+        payMonth={payMonth}
+        todayKey={todayKey}
+        overrides={overrides}
+        salaryConfig={salaryConfig}
+        customComponents={customComponents}
+        onExecuteAction={(action: LocalAiAction) => {
+          if (action.type === 'APPROVE_LEAVES') {
+            leaves.forEach((l) => {
+              if (
+                l.status === 'Pending' &&
+                (!action.filterType || l.type.toLowerCase() === action.filterType.toLowerCase())
+              ) {
+                handleLeaveDecision(l.id, true);
+              }
+            });
+          } else if (action.type === 'MARK_ATTENDANCE') {
+            setOverrides((prev) => ({
+              ...prev,
+              [`${action.employeeId}|${todayKey}`]: { st: action.status },
+            }));
+          } else if (action.type === 'UPDATE_CONFIG') {
+            setSalaryConfig((prev) => ({ ...prev, ...action.patch }));
+          } else if (action.type === 'ADD_COMPONENT') {
+            setCustomComponents((prev) => [...prev, action.component]);
+          } else if (action.type === 'NAVIGATE') {
+            setActiveTab(action.tab);
+          }
+        }}
+      />
     </div>
   );
 }

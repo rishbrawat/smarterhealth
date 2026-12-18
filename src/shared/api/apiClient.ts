@@ -276,6 +276,12 @@ export const apiClient = {
       }>
     >('/api/hrms/employees', { signal }),
 
+  askHrmsAi: (payload: { prompt: string; month: string; contextSummary?: string }) =>
+    httpRequest<{ reply: string; usedGemini: boolean }>('/api/hrms/ai/ask', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   createHrmsEmployee: (payload: {
     name: string;
     dept: string;
