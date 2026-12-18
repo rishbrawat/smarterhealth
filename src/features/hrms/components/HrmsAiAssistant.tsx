@@ -1,19 +1,23 @@
 import { useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Bot,
   Calculator,
+  CalendarClock,
   Check,
   Copy,
+  FileSpreadsheet,
   FileText,
   Send,
+  ShieldAlert,
   Sparkles,
   TrendingUp,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type {
-  CustomPayComponent,
+  CustomSalaryComponent,
   HrmsEmployee,
   HrmsLeaveRequest,
   SalaryConfig,
@@ -21,14 +25,18 @@ import type {
 import type { AttendanceOverrides } from '../utils/hrmsEngine';
 import {
   analyzeLeaveImpact,
+  auditStatutoryCompliance,
   computeDepartmentBurn,
+  computeFatigueRisks,
   detectHrmsAnomalies,
+  findShiftReplacements,
   generateHrMemo,
+  generateSmartRoster,
   parseLocalAiCommand,
   simulateSalaryWhatIf,
   type LocalAiAction,
 } from '../utils/hrmsAiUtils';
-import { formatInr, formatMonthName } from '../utils/hrmsFormatters';
+import { formatInr, formatMonthLabel } from '../utils/hrmsFormatters';
 import { apiClient } from '../../../shared/api/apiClient';
 
 interface HrmsAiAssistantProps {
@@ -40,11 +48,13 @@ interface HrmsAiAssistantProps {
   todayKey: string;
   overrides: AttendanceOverrides;
   salaryConfig: SalaryConfig;
-  customComponents: CustomPayComponent[];
+  customComponents: CustomSalaryComponent[];
   onExecuteAction: (action: LocalAiAction) => void;
+  onApplyRosterOverrides?: (patch: AttendanceOverrides) => void;
+  onOpenBulkModal?: () => void;
 }
 
-type AiPanelTab = 'chat' | 'anomalies' | 'simulator' | 'memos';
+type AiPanelTab = 'chat' | 'anomalies' | 'fatigue' | 'roster' | 'simulator' | 'memos';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -62,8 +72,11 @@ export function HrmsAiAssistant({
   salaryConfig,
   customComponents,
   onExecuteAction,
+  onApplyRosterOverrides,
+  onOpenBulkModal,
 }: HrmsAiAssistantProps) {
   const [tab, setTab] = useState<AiPanelTab>('chat');
+  const [swapTargetId, setSwapTargetId] = useState<string>('');
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -157,6 +170,37 @@ export function HrmsAiAssistant({
     [memoKind, employees, payMonth, todayKey, overrides, salaryConfig, customComponents]
   );
 
+  const fatigueRisks = useMemo(
+    () => computeFatigueRisks(employees, payMonth, todayKey, overrides, salaryConfig),
+    [employees, payMonth, todayKey, overrides, salaryConfig]
+  );
+
+  const statutoryFindings = useMemo(
+    () => auditStatutoryCompliance(employees, salaryConfig),
+    [employees, salaryConfig]
+  );
+
+  const activeSwapTarget = swapTargetId || employees[0]?.id || '';
+  const swapCandidates = useMemo(
+    () =>
+      activeSwapTarget
+        ? findShiftReplacements(
+            activeSwapTarget,
+            employees,
+            payMonth,
+            todayKey,
+            overrides,
+            salaryConfig
+          )
+        : [],
+    [activeSwapTarget, employees, payMonth, todayKey, overrides, salaryConfig]
+  );
+
+  const smartRoster = useMemo(
+    () => generateSmartRoster(employees, payMonth, todayKey),
+    [employees, payMonth, todayKey]
+  );
+
   if (!open) return null;
 
   const handleSend = async (promptText?: string) => {
@@ -195,7 +239,7 @@ export function HrmsAiAssistant({
         ...prev,
         {
           role: 'assistant',
-          text: `Here is a live local summary for ${formatMonthName(payMonth)}: ${anomalies.length} anomalies detected, ${leaveImpacts.length} pending leaves. Try commands like "Approve all pending sick leaves", "Set OT rate to 2.5", or "Add 1500 Medical allowance".`,
+          text: `Here is a live local summary for ${formatMonthLabel(payMonth)}: ${anomalies.length} anomalies detected, ${leaveImpacts.length} pending leaves. Try commands like "Approve all pending sick leaves", "Set OT rate to 2.5", or "Add 1500 Medical allowance".`,
         },
       ]);
     } finally {
@@ -218,26 +262,43 @@ export function HrmsAiAssistant({
             <div>
               <h3 className="text-sm font-bold text-slate-900">HRMS AI Agent & Utils</h3>
               <p className="text-xs text-slate-500">
-                {anomalies.length} anomalies · {formatMonthName(payMonth)}
+                {anomalies.length} anomalies · {formatMonthLabel(payMonth)}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onOpenBulkModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenBulkModal();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-[#2DA995]" />
+                Bulk Data
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Sub-tabs */}
-        <div className="flex gap-1 border-b border-slate-200 bg-slate-50 px-4 py-2">
+        <div className="flex flex-wrap gap-1 border-b border-slate-200 bg-slate-50 px-4 py-2">
           {(
             [
               { id: 'chat', label: 'AI Agent', icon: Bot },
               { id: 'anomalies', label: `Anomalies (${anomalies.length})`, icon: AlertTriangle },
-              { id: 'simulator', label: 'What-If', icon: Calculator },
+              { id: 'fatigue', label: 'Fatigue', icon: Activity },
+              { id: 'roster', label: 'Roster & Swap', icon: CalendarClock },
+              { id: 'simulator', label: 'What-If & Audit', icon: Calculator },
               { id: 'memos', label: 'Memos & Leave', icon: FileText },
             ] as const
           ).map((t) => {
@@ -328,7 +389,7 @@ export function HrmsAiAssistant({
             <div className="space-y-3">
               {anomalies.length === 0 ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
-                  No attendance or staffing anomalies detected for {formatMonthName(payMonth)}.
+                  No attendance or staffing anomalies detected for {formatMonthLabel(payMonth)}.
                 </div>
               ) : (
                 anomalies.map((a) => (
@@ -358,6 +419,130 @@ export function HrmsAiAssistant({
             </div>
           )}
 
+          {tab === 'fatigue' && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                Clinical Burnout Guardrail scores night-shift load, overtime hours, and missing rest
+                days to protect ICU/ward safety.
+              </div>
+              {fatigueRisks.map((f) => (
+                <div key={f.employeeId} className="rounded-xl border border-slate-200 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-sm font-semibold text-slate-900">
+                        {f.employeeName}
+                      </span>
+                      <span className="ml-1.5 text-xs text-slate-500">
+                        {f.dept} · {f.shift}
+                      </span>
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        f.level === 'Critical'
+                          ? 'bg-rose-100 text-rose-700'
+                          : f.level === 'Elevated'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-emerald-100 text-emerald-700'
+                      }`}
+                    >
+                      {f.score}/100 · {f.level}
+                    </span>
+                  </div>
+                  {f.drivers.length > 0 && (
+                    <div className="mt-1.5 text-xs text-slate-500">
+                      Signals: {f.drivers.join(' · ')}
+                    </div>
+                  )}
+                  <div className="mt-1.5 text-xs font-medium text-[#1f8474]">
+                    {f.recommendation}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {tab === 'roster' && (
+            <div className="space-y-5">
+              <div>
+                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Autonomous Shift-Swap Finder
+                </h4>
+                <select
+                  value={activeSwapTarget}
+                  onChange={(e) => setSwapTargetId(e.target.value)}
+                  className="mb-3 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium"
+                >
+                  {employees.map((e) => (
+                    <option key={e.id} value={e.id}>
+                      Find cover for: {e.name} ({e.dept} · {e.shift})
+                    </option>
+                  ))}
+                </select>
+                <div className="space-y-2">
+                  {swapCandidates.map((c) => (
+                    <div key={c.employee.id} className="rounded-xl border border-slate-200 p-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-900">
+                          {c.employee.name} ({c.employee.id})
+                        </span>
+                        <span className="rounded-full bg-[#e8f6f3] px-2 py-0.5 font-bold text-[#1f8474]">
+                          {c.matchScore}% match
+                        </span>
+                      </div>
+                      <p className="mt-1 text-slate-500">{c.reason}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(c.draftInvite);
+                          toast.success(`Copied swap invite for ${c.employee.name}`);
+                        }}
+                        className="mt-2 inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Copy className="h-3 w-3" />
+                        Copy swap invite
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-slate-200 pt-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    AI Smart Monthly Roster ({formatMonthLabel(payMonth)})
+                  </h4>
+                  {onApplyRosterOverrides && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onApplyRosterOverrides(smartRoster.overridesPatch);
+                        toast.success('AI smart roster applied to attendance grid');
+                      }}
+                      className="rounded-lg bg-[#2DA995] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1f8474]"
+                    >
+                      Apply to Attendance
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-48 space-y-1.5 overflow-y-auto">
+                  {smartRoster.summary.map((r) => (
+                    <div
+                      key={r.employeeId}
+                      className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-1.5 text-xs"
+                    >
+                      <span className="font-medium text-slate-800">
+                        {r.employeeName} ({r.shift})
+                      </span>
+                      <span className="text-slate-500">
+                        {r.plannedPresent} shifts · {r.plannedOff} offs
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {tab === 'simulator' && (
             <div className="space-y-5">
               <div>
@@ -384,6 +569,34 @@ export function HrmsAiAssistant({
                         {s.pfDelta >= 0 ? '+' : ''}
                         {formatInr(s.pfDelta)})
                       </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Statutory & Salary-Rule Auditor
+                </h4>
+                <div className="space-y-2">
+                  {statutoryFindings.map((f) => (
+                    <div key={f.id} className="rounded-xl border border-slate-200 p-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-900">{f.title}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                            f.severity === 'high'
+                              ? 'bg-rose-100 text-rose-700'
+                              : f.severity === 'medium'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-sky-100 text-sky-700'
+                          }`}
+                        >
+                          {f.severity}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-slate-600">{f.detail}</p>
                     </div>
                   ))}
                 </div>

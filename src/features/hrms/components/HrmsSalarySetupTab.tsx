@@ -1,30 +1,30 @@
 import { useMemo, useState } from 'react';
 import { Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type {
-  CustomPayComponent,
+  CustomSalaryComponent,
   HrmsEmployee,
   SalaryConfig,
 } from '../types/hrms.types';
-import { computePayroll, type AttendanceOverrides } from '../utils/hrmsEngine';
-import { formatInr, formatMonthName } from '../utils/hrmsFormatters';
+import { calculateMonthlyPayroll, type AttendanceOverrides } from '../utils/hrmsEngine';
+import { formatInr, formatMonthLabel } from '../utils/hrmsFormatters';
 
 interface HrmsSalarySetupTabProps {
   employees: HrmsEmployee[];
   payMonth: string;
   todayKey: string;
   salaryConfig: SalaryConfig;
-  customComponents: CustomPayComponent[];
+  customComponents: CustomSalaryComponent[];
   overrides: AttendanceOverrides;
   onUpdateConfig: (patch: Partial<SalaryConfig>) => void;
   onResetConfig: () => void;
-  onAddCustomComponent: (component: CustomPayComponent) => void;
+  onAddCustomComponent: (component: CustomSalaryComponent) => void;
   onRemoveCustomComponent: (index: number) => void;
 }
 
 export function HrmsSalarySetupTab({
   employees,
   payMonth,
-  todayKey,
+  todayKey: _todayKey,
   salaryConfig,
   customComponents,
   overrides,
@@ -43,15 +43,14 @@ export function HrmsSalarySetupTab({
   const previewEmployee = employees[3] ?? employees[0];
   const preview = useMemo(() => {
     if (!previewEmployee) return null;
-    return computePayroll(
+    return calculateMonthlyPayroll(
       previewEmployee,
       payMonth,
-      todayKey,
       overrides,
       salaryConfig,
       customComponents
     );
-  }, [previewEmployee, payMonth, todayKey, overrides, salaryConfig, customComponents]);
+  }, [previewEmployee, payMonth, overrides, salaryConfig, customComponents]);
 
   const handleAddComponent = () => {
     const val = Number(compVal);
@@ -316,20 +315,20 @@ export function HrmsSalarySetupTab({
       {preview && (
         <div className="rounded-xl border border-slate-200 bg-white p-5">
           <h3 className="mb-3 text-sm font-semibold text-slate-900">
-            Live preview · {preview.employee.name} ({formatMonthName(payMonth)})
+            Live preview · {preview.employee.name} ({formatMonthLabel(payMonth)})
           </h3>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <div className="text-xs text-slate-500">Gross earnings</div>
-              <div className="text-lg font-bold text-slate-900">{formatInr(preview.earn)}</div>
+              <div className="text-lg font-bold text-slate-900">{formatInr(preview.grossEarnings)}</div>
             </div>
             <div>
               <div className="text-xs text-slate-500">Deductions</div>
-              <div className="text-lg font-bold text-slate-900">{formatInr(preview.ded)}</div>
+              <div className="text-lg font-bold text-slate-900">{formatInr(preview.totalDeductions)}</div>
             </div>
             <div>
               <div className="text-xs text-slate-500">Net pay</div>
-              <div className="text-lg font-bold text-[#2DA995]">{formatInr(preview.net)}</div>
+              <div className="text-lg font-bold text-[#2DA995]">{formatInr(preview.netPay)}</div>
             </div>
           </div>
         </div>

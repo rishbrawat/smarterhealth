@@ -75,6 +75,64 @@ public sealed class HrmsController(IApplicationWriteDbContext db) : ApiControlle
             entity.UserId));
     }
 
+    /// <summary>Adds multiple employee records to HRMS in a single batch.</summary>
+    [HttpPost("employees/bulk")]
+    public async Task<ActionResult<IReadOnlyList<HrmsEmployeeResponse>>> BulkCreateEmployees(
+        [FromBody] IReadOnlyList<UpsertHrmsEmployeeRequest> requests,
+        CancellationToken ct)
+    {
+        if (requests is null || requests.Count == 0)
+        {
+            return BadRequest(new { error = "At least one employee record is required." });
+        }
+
+        var existingCount = await db.HrmsEmployees.CountAsync(ct);
+        var created = new List<(HrmsEmployee Entity, string DeptName)>();
+
+        foreach (var request in requests)
+        {
+            if (string.IsNullOrWhiteSpace(request.Name) || request.Gross <= 0)
+            {
+                continue;
+            }
+
+            var department = await ResolveDepartmentAsync(request.Dept, ct);
+            existingCount++;
+            var nextCode = $"E{100 + existingCount}";
+            var entity = HrmsEmployee.Create(
+                nextCode,
+                request.Name.Trim(),
+                department.DepartmentId,
+                string.IsNullOrWhiteSpace(request.Role) ? "Staff" : request.Role.Trim(),
+                string.Equals(request.Shift, "Night", StringComparison.OrdinalIgnoreCase) ? "Night" : "Day",
+                request.Gross);
+
+            db.HrmsEmployees.Add(entity);
+            created.Add((entity, department.DepartmentName));
+        }
+
+        if (created.Count == 0)
+        {
+            return BadRequest(new { error = "No valid employee rows (name and gross > 0 required)." });
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        var result = created
+            .Select(x => new HrmsEmployeeResponse(
+                x.Entity.EmployeeId,
+                x.Entity.EmployeeCode,
+                x.Entity.FullName,
+                x.DeptName,
+                x.Entity.RoleTitle,
+                x.Entity.ShiftType,
+                x.Entity.MonthlyGross,
+                x.Entity.UserId))
+            .ToList();
+
+        return Ok(result);
+    }
+
     /// <summary>Updates an existing HRMS employee record.</summary>
     [HttpPut("employees/{employeeId:int}")]
     public async Task<ActionResult<HrmsEmployeeResponse>> UpdateEmployee(

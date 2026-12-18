@@ -12,6 +12,7 @@ interface HrmsEmployeesTabProps {
     employee: Omit<HrmsEmployee, 'id' | 'employeeId' | 'userId'>,
     existingEmployee?: HrmsEmployee
   ) => Promise<void>;
+  onOpenBulkModal?: () => void;
 }
 
 const STANDARD_ROLES = ['Doctor', 'FrontDesk', 'Admin'];
@@ -21,6 +22,7 @@ export function HrmsEmployeesTab({
   loading = false,
   salaryConfig,
   onSaveEmployee,
+  onOpenBulkModal,
 }: HrmsEmployeesTabProps) {
   const [roleFilter, setRoleFilter] = useState('All');
   const [deptFilter, setDeptFilter] = useState('All');
@@ -150,6 +152,15 @@ export function HrmsEmployeesTab({
               ? 'Loading staff…'
               : `Showing ${filteredEmployees.length} of ${employees.length} staff`}
           </span>
+          {onOpenBulkModal && (
+            <button
+              type="button"
+              onClick={onOpenBulkModal}
+              className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+            >
+              Bulk Import / Export
+            </button>
+          )}
           <button
             type="button"
             onClick={openCreate}

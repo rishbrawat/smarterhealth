@@ -5,6 +5,7 @@ import { apiClient, isAbortError } from '../../../shared/api/apiClient';
 import { PageHeader } from '../../../shared/ui/Primitives';
 import { HrmsAiAssistant } from '../components/HrmsAiAssistant';
 import { HrmsAttendanceTab } from '../components/HrmsAttendanceTab';
+import { HrmsBulkDataModal } from '../components/HrmsBulkDataModal';
 import { HrmsDashboardTab } from '../components/HrmsDashboardTab';
 import { HrmsEmployeesTab } from '../components/HrmsEmployeesTab';
 import { HrmsLeaveTab } from '../components/HrmsLeaveTab';
@@ -18,7 +19,7 @@ import {
 } from '../data/hrmsConfig';
 import type {
   AttendanceStatus,
-  CustomPayComponent,
+  CustomSalaryComponent,
   HrmsEmployee,
   HrmsLeaveRequest,
   HrmsTab,
@@ -83,8 +84,9 @@ export function HrmsPage() {
     initial.payrollStatuses
   );
   const [salaryConfig, setSalaryConfig] = useState<SalaryConfig>(DEFAULT_SALARY_CONFIG);
-  const [customComponents, setCustomComponents] = useState<CustomPayComponent[]>([]);
+  const [customComponents, setCustomComponents] = useState<CustomSalaryComponent[]>([]);
   const [aiOpen, setAiOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<HrmsTab>('dashboard');
   const [employees, setEmployees] = useState<HrmsEmployee[]>([]);
@@ -336,6 +338,7 @@ export function HrmsPage() {
           loading={loadingEmployees}
           salaryConfig={salaryConfig}
           onSaveEmployee={handleSaveEmployee}
+          onOpenBulkModal={() => setBulkOpen(true)}
         />
       )}
 
@@ -404,11 +407,15 @@ export function HrmsPage() {
         overrides={overrides}
         salaryConfig={salaryConfig}
         customComponents={customComponents}
+        onOpenBulkModal={() => setBulkOpen(true)}
+        onApplyRosterOverrides={(patch) =>
+          setOverrides((prev) => ({ ...prev, ...patch }))
+        }
         onExecuteAction={(action: LocalAiAction) => {
           if (action.type === 'APPROVE_LEAVES') {
             leaves.forEach((l) => {
               if (
-                l.status === 'Pending' &&
+                l.st === 'Pending' &&
                 (!action.filterType || l.type.toLowerCase() === action.filterType.toLowerCase())
               ) {
                 handleLeaveDecision(l.id, true);
@@ -427,6 +434,18 @@ export function HrmsPage() {
             setActiveTab(action.tab);
           }
         }}
+      />
+
+      <HrmsBulkDataModal
+        open={bulkOpen}
+        onClose={() => setBulkOpen(false)}
+        employees={employees}
+        payMonth={payMonth}
+        todayKey={todayKey}
+        overrides={overrides}
+        salaryConfig={salaryConfig}
+        customComponents={customComponents}
+        onImported={(created) => setEmployees((prev) => [...prev, ...created])}
       />
     </div>
   );

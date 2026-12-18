@@ -1,16 +1,16 @@
 import type {
   AttendanceStatus,
-  CustomPayComponent,
+  CustomSalaryComponent,
   HrmsEmployee,
   HrmsLeaveRequest,
   SalaryConfig,
 } from '../types/hrms.types';
 import {
-  computeAttendanceSummary,
-  computePayroll,
+  calculateMonthlyPayroll,
+  getMonthlyAttendanceSummary,
   type AttendanceOverrides,
 } from './hrmsEngine';
-import { formatInr, formatMonthName } from './hrmsFormatters';
+import { formatInr, formatMonthLabel } from './hrmsFormatters';
 
 export interface HrmsAnomaly {
   id: string;
@@ -57,54 +57,54 @@ export type LocalAiAction =
   | { type: 'APPROVE_LEAVES'; filterType?: string }
   | { type: 'MARK_ATTENDANCE'; employeeId: string; status: AttendanceStatus }
   | { type: 'UPDATE_CONFIG'; patch: Partial<SalaryConfig>; summary: string }
-  | { type: 'ADD_COMPONENT'; component: CustomPayComponent }
+  | { type: 'ADD_COMPONENT'; component: CustomSalaryComponent }
   | { type: 'NAVIGATE'; tab: 'dashboard' | 'attendance' | 'leave' | 'payroll' | 'setup' | 'employees' };
 
 export function detectHrmsAnomalies(
   employees: HrmsEmployee[],
   month: string,
-  todayKey: string,
+  _todayKey: string,
   overrides: AttendanceOverrides,
   salaryConfig: SalaryConfig,
-  customComponents: CustomPayComponent[]
+  customComponents: CustomSalaryComponent[]
 ): HrmsAnomaly[] {
   const anomalies: HrmsAnomaly[] = [];
 
   for (const emp of employees) {
-    const p = computePayroll(emp, month, todayKey, overrides, salaryConfig, customComponents);
-    if (p.summary.lop >= 3) {
+    const p = calculateMonthlyPayroll(emp, month, overrides, salaryConfig, customComponents);
+    if (p.attendance.lop >= 3) {
       anomalies.push({
         id: `lop-${emp.id}`,
         severity: 'high',
         category: 'LOP',
         employeeId: emp.id,
         employeeName: emp.name,
-        title: `High Loss of Pay (${p.summary.lop} days)`,
-        detail: `${emp.name} (${emp.dept}) has ${p.summary.lop} LOP days, reducing net pay by ${formatInr(p.lopAmt)}.`,
+        title: `High Loss of Pay (${p.attendance.lop} days)`,
+        detail: `${emp.name} (${emp.dept}) has ${p.attendance.lop} LOP days, reducing net pay by ${formatInr(p.lopAmount)}.`,
         suggestedAction: 'Review attendance regularization or convert eligible days to Paid Leave.',
       });
     }
-    if (p.summary.late >= 4) {
+    if (p.attendance.late >= 4) {
       anomalies.push({
         id: `late-${emp.id}`,
         severity: 'medium',
         category: 'Punctuality',
         employeeId: emp.id,
         employeeName: emp.name,
-        title: `Frequent Late Arrivals (${p.summary.late}x)`,
-        detail: `${emp.name} (${emp.shift} shift) arrived late ${p.summary.late} times in ${formatMonthName(month)}.`,
+        title: `Frequent Late Arrivals (${p.attendance.late}x)`,
+        detail: `${emp.name} (${emp.shift} shift) arrived late ${p.attendance.late} times in ${formatMonthLabel(month)}.`,
         suggestedAction: 'Draft punctuality check-in memo or review shift timing.',
       });
     }
-    if (p.summary.ot >= 15) {
+    if (p.attendance.ot >= 15) {
       anomalies.push({
         id: `ot-${emp.id}`,
         severity: 'medium',
         category: 'Overtime',
         employeeId: emp.id,
         employeeName: emp.name,
-        title: `Overtime Spike (${p.summary.ot} hrs)`,
-        detail: `${emp.name} logged ${p.summary.ot} OT hours (${formatInr(p.ot)} extra payout).`,
+        title: `Overtime Spike (${p.attendance.ot} hrs)`,
+        detail: `${emp.name} logged ${p.attendance.ot} OT hours (${formatInr(p.overtime)} extra payout).`,
         suggestedAction: 'Check if department shift roster needs rebalancing.',
       });
     }
@@ -136,14 +136,14 @@ export function detectHrmsAnomalies(
 export function computeDepartmentBurn(
   employees: HrmsEmployee[],
   month: string,
-  todayKey: string,
+  _todayKey: string,
   overrides: AttendanceOverrides,
   salaryConfig: SalaryConfig,
-  customComponents: CustomPayComponent[]
+  customComponents: CustomSalaryComponent[]
 ): DeptBurnRow[] {
   const map = new Map<string, DeptBurnRow>();
   for (const emp of employees) {
-    const p = computePayroll(emp, month, todayKey, overrides, salaryConfig, customComponents);
+    const p = calculateMonthlyPayroll(emp, month, overrides, salaryConfig, customComponents);
     const cur = map.get(emp.dept) ?? {
       dept: emp.dept,
       headcount: 0,
@@ -153,10 +153,10 @@ export function computeDepartmentBurn(
       totalLopDays: 0,
     };
     cur.headcount += 1;
-    cur.totalGross += p.earn;
-    cur.totalNet += p.net;
-    cur.totalOtHours += p.summary.ot;
-    cur.totalLopDays += p.summary.lop;
+    cur.totalGross += p.grossEarnings;
+    cur.totalNet += p.netPay;
+    cur.totalOtHours += p.attendance.ot;
+    cur.totalLopDays += p.attendance.lop;
     map.set(emp.dept, cur);
   }
   return [...map.values()].sort((a, b) => b.totalNet - a.totalNet);
@@ -166,11 +166,11 @@ export function simulateSalaryWhatIf(
   label: string,
   employees: HrmsEmployee[],
   month: string,
-  todayKey: string,
+  _todayKey: string,
   overrides: AttendanceOverrides,
   currentConfig: SalaryConfig,
   patch: Partial<SalaryConfig>,
-  customComponents: CustomPayComponent[]
+  customComponents: CustomSalaryComponent[]
 ): WhatIfSimulationResult {
   const nextConfig = { ...currentConfig, ...patch };
   let currentTotalNet = 0;
@@ -179,10 +179,10 @@ export function simulateSalaryWhatIf(
   let projectedTotalPf = 0;
 
   for (const emp of employees) {
-    const cur = computePayroll(emp, month, todayKey, overrides, currentConfig, customComponents);
-    const proj = computePayroll(emp, month, todayKey, overrides, nextConfig, customComponents);
-    currentTotalNet += cur.net;
-    projectedTotalNet += proj.net;
+    const cur = calculateMonthlyPayroll(emp, month, overrides, currentConfig, customComponents);
+    const proj = calculateMonthlyPayroll(emp, month, overrides, nextConfig, customComponents);
+    currentTotalNet += cur.netPay;
+    projectedTotalNet += proj.netPay;
     currentTotalPf += cur.pf;
     projectedTotalPf += proj.pf;
   }
@@ -203,7 +203,7 @@ export function analyzeLeaveImpact(
   employees: HrmsEmployee[]
 ): LeaveImpactReport[] {
   return leaves
-    .filter((l) => l.status === 'Pending')
+    .filter((l) => l.st === 'Pending')
     .map((l) => {
       const emp = employees.find((e) => e.id === l.empId);
       const dept = emp?.dept ?? 'General';
@@ -234,14 +234,14 @@ export function generateHrMemo(
   todayKey: string,
   overrides: AttendanceOverrides,
   salaryConfig: SalaryConfig,
-  customComponents: CustomPayComponent[]
+  customComponents: CustomSalaryComponent[]
 ): string {
   const rows = employees.map((e) =>
-    computePayroll(e, month, todayKey, overrides, salaryConfig, customComponents)
+    calculateMonthlyPayroll(e, month, overrides, salaryConfig, customComponents)
   );
-  const totalNet = rows.reduce((s, r) => s + r.net, 0);
-  const totalGross = rows.reduce((s, r) => s + r.earn, 0);
-  const totalLop = rows.reduce((s, r) => s + r.summary.lop, 0);
+  const totalNet = rows.reduce((s, r) => s + r.netPay, 0);
+  const totalGross = rows.reduce((s, r) => s + r.grossEarnings, 0);
+  const totalLop = rows.reduce((s, r) => s + r.attendance.lop, 0);
 
   if (kind === 'executive_summary') {
     const topDept = computeDepartmentBurn(
@@ -253,7 +253,7 @@ export function generateHrMemo(
       customComponents
     )[0];
     return [
-      `EXECUTIVE PAYROLL BRIEF – ${formatMonthName(month).toUpperCase()}`,
+      `EXECUTIVE PAYROLL BRIEF – ${formatMonthLabel(month).toUpperCase()}`,
       `• Headcount Processed: ${employees.length} active staff`,
       `• Total Gross Earnings: ${formatInr(totalGross)}`,
       `• Total Net Payable: ${formatInr(totalNet)}`,
@@ -267,29 +267,29 @@ export function generateHrMemo(
   }
 
   if (kind === 'late_warning') {
-    const lateOnes = rows.filter((r) => r.summary.late >= 3);
+    const lateOnes = rows.filter((r) => r.attendance.late >= 3);
     if (!lateOnes.length) {
-      return `No employees have 3+ late arrivals in ${formatMonthName(month)}. Punctuality is on track.`;
+      return `No employees have 3+ late arrivals in ${formatMonthLabel(month)}. Punctuality is on track.`;
     }
     return [
-      `PUNCTUALITY ADVISORY – ${formatMonthName(month)}`,
+      `PUNCTUALITY ADVISORY – ${formatMonthLabel(month)}`,
       `The following staff recorded 3+ late arrivals:`,
       ...lateOnes.map(
-        (r) => `- ${r.employee.name} (${r.employee.id}, ${r.employee.dept}): ${r.summary.late} late days`
+        (r) => `- ${r.employee.name} (${r.employee.id}, ${r.employee.dept}): ${r.attendance.late} late days`
       ),
       `\nPlease schedule a brief 1:1 check-in to align on shift handovers.`,
     ].join('\n');
   }
 
-  const highLop = rows.filter((r) => r.summary.lop >= 2);
+  const highLop = rows.filter((r) => r.attendance.lop >= 2);
   if (!highLop.length) {
-    return `No employees have 2+ LOP days in ${formatMonthName(month)}.`;
+    return `No employees have 2+ LOP days in ${formatMonthLabel(month)}.`;
   }
   return [
-    `LOSS OF PAY (LOP) NOTICE – ${formatMonthName(month)}`,
+    `LOSS OF PAY (LOP) NOTICE – ${formatMonthLabel(month)}`,
     ...highLop.map(
       (r) =>
-        `- ${r.employee.name} (${r.employee.id}): ${r.summary.lop} LOP days (-${formatInr(r.lopAmt)})`
+        `- ${r.employee.name} (${r.employee.id}): ${r.attendance.lop} LOP days (-${formatInr(r.lopAmount)})`
     ),
   ].join('\n');
 }
@@ -378,8 +378,252 @@ export function parseLocalAiCommand(
 export function getEmployeeQuickSummary(
   emp: HrmsEmployee,
   month: string,
-  todayKey: string,
-  overrides: AttendanceOverrides
+  _todayKey: string,
+  overrides: AttendanceOverrides,
+  otAfterHours = 9
 ) {
-  return computeAttendanceSummary(emp, month, todayKey, overrides);
+  return getMonthlyAttendanceSummary(emp, month, overrides, otAfterHours);
+}
+
+export interface FatigueRiskItem {
+  employeeId: string;
+  employeeName: string;
+  dept: string;
+  shift: string;
+  score: number;
+  level: 'Critical' | 'Elevated' | 'Healthy';
+  drivers: string[];
+  recommendation: string;
+}
+
+export function computeFatigueRisks(
+  employees: HrmsEmployee[],
+  month: string,
+  _todayKey: string,
+  overrides: AttendanceOverrides,
+  salaryConfig: SalaryConfig
+): FatigueRiskItem[] {
+  return employees
+    .map((emp) => {
+      const s = getMonthlyAttendanceSummary(emp, month, overrides, salaryConfig.otAfter);
+      let score = 15;
+      const drivers: string[] = [];
+
+      if (emp.shift === 'Night') {
+        score += Math.min(35, s.nights * 2);
+        if (s.nights >= 12) drivers.push(`${s.nights} night shifts`);
+      }
+      if (s.ot > 0) {
+        score += Math.min(30, Math.round(s.ot * 1.5));
+        if (s.ot >= 10) drivers.push(`${s.ot}h overtime`);
+      }
+      if (s.L === 0 && s.P >= 18) {
+        score += 15;
+        drivers.push('0 rest leaves taken');
+      }
+      if (s.late >= 3) {
+        score += 10;
+        drivers.push(`${s.late} late arrivals (burnout signal)`);
+      }
+
+      score = Math.min(100, score);
+      const level: FatigueRiskItem['level'] =
+        score >= 70 ? 'Critical' : score >= 45 ? 'Elevated' : 'Healthy';
+
+      const recommendation =
+        level === 'Critical'
+          ? 'Rotate off Night/ICU duty for 48h and cap extra overtime.'
+          : level === 'Elevated'
+          ? 'Monitor workload; avoid consecutive overtime shifts this week.'
+          : 'Workload within safe clinical limits.';
+
+      return {
+        employeeId: emp.id,
+        employeeName: emp.name,
+        dept: emp.dept,
+        shift: emp.shift,
+        score,
+        level,
+        drivers,
+        recommendation,
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
+export interface ShiftReplacementCandidate {
+  employee: HrmsEmployee;
+  matchScore: number;
+  reason: string;
+  draftInvite: string;
+}
+
+export function findShiftReplacements(
+  targetEmployeeId: string,
+  employees: HrmsEmployee[],
+  month: string,
+  todayKey: string,
+  overrides: AttendanceOverrides,
+  salaryConfig: SalaryConfig
+): ShiftReplacementCandidate[] {
+  const target = employees.find((e) => e.id === targetEmployeeId);
+  if (!target) return [];
+
+  return employees
+    .filter((e) => e.id !== target.id)
+    .map((cand) => {
+      const s = getMonthlyAttendanceSummary(cand, month, overrides, salaryConfig.otAfter);
+      let matchScore = 50;
+      const reasons: string[] = [];
+
+      if (cand.dept === target.dept) {
+        matchScore += 30;
+        reasons.push(`Same dept (${cand.dept})`);
+      }
+      if (cand.role === target.role) {
+        matchScore += 15;
+        reasons.push(`Same role (${cand.role})`);
+      }
+      if (s.ot < 8) {
+        matchScore += 10;
+        reasons.push(`Low OT (${s.ot}h)`);
+      } else {
+        matchScore -= 15;
+        reasons.push(`High OT (${s.ot}h)`);
+      }
+      if (cand.shift !== target.shift) {
+        matchScore += 5;
+        reasons.push('Available cross-shift');
+      }
+
+      const finalScore = Math.max(0, Math.min(100, matchScore));
+      return {
+        employee: cand,
+        matchScore: finalScore,
+        reason: reasons.join(' · '),
+        draftInvite: `Hi ${cand.name}, could you cover ${target.name}'s ${target.shift} shift in ${target.dept} today (${todayKey})? Shift swap & applicable allowance will be auto-credited.`,
+      };
+    })
+    .sort((a, b) => b.matchScore - a.matchScore)
+    .slice(0, 4);
+}
+
+export interface RosterPreviewRow {
+  employeeId: string;
+  employeeName: string;
+  dept: string;
+  shift: string;
+  plannedPresent: number;
+  plannedOff: number;
+}
+
+export function generateSmartRoster(
+  employees: HrmsEmployee[],
+  month: string,
+  todayKey: string
+): { summary: RosterPreviewRow[]; overridesPatch: AttendanceOverrides } {
+  const [y, m] = month.split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const overridesPatch: AttendanceOverrides = {};
+  const summary: RosterPreviewRow[] = [];
+
+  employees.forEach((emp, empIdx) => {
+    let plannedPresent = 0;
+    let plannedOff = 0;
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateStr = `${month}-${String(d).padStart(2, '0')}`;
+      if (dateStr > todayKey) continue;
+      const dow = new Date(`${dateStr}T00:00:00`).getDay();
+      if (dow === 0) {
+        plannedOff++;
+        continue;
+      }
+      // Staggered smart rotation: give 1 extra rest day per 14 days if high night load
+      if (emp.shift === 'Night' && (d + empIdx) % 14 === 0) {
+        overridesPatch[`${emp.id}|${dateStr}`] = { st: 'L' };
+        plannedOff++;
+      } else {
+        overridesPatch[`${emp.id}|${dateStr}`] = {
+          st: 'P',
+          inT: emp.shift === 'Night' ? 20 : 9,
+          out: emp.shift === 'Night' ? 5 : 18,
+          hrs: 9,
+        };
+        plannedPresent++;
+      }
+    }
+
+    summary.push({
+      employeeId: emp.id,
+      employeeName: emp.name,
+      dept: emp.dept,
+      shift: emp.shift,
+      plannedPresent,
+      plannedOff,
+    });
+  });
+
+  return { summary, overridesPatch };
+}
+
+export interface StatutoryAuditFinding {
+  id: string;
+  severity: 'high' | 'medium' | 'info';
+  title: string;
+  detail: string;
+}
+
+export function auditStatutoryCompliance(
+  employees: HrmsEmployee[],
+  salaryConfig: SalaryConfig
+): StatutoryAuditFinding[] {
+  const findings: StatutoryAuditFinding[] = [];
+
+  const specialPct = 100 - salaryConfig.basic - salaryConfig.hra;
+  if (specialPct < 0) {
+    findings.push({
+      id: 'neg-special',
+      severity: 'high',
+      title: 'Invalid Basic + HRA Split',
+      detail: `Basic (${salaryConfig.basic}%) + HRA (${salaryConfig.hra}%) exceeds 100%, creating ${specialPct}% negative special allowance.`,
+    });
+  }
+
+  if (salaryConfig.esiOn) {
+    const cliffStaff = employees.filter(
+      (e) => e.gross > salaryConfig.esiLimit && e.gross <= salaryConfig.esiLimit + 2000
+    );
+    if (cliffStaff.length > 0) {
+      findings.push({
+        id: 'esi-cliff',
+        severity: 'medium',
+        title: `ESI Threshold Cliff (${cliffStaff.length} staff)`,
+        detail: `${cliffStaff.map((e) => `${e.name} (${formatInr(e.gross)})`).join(', ')} sit just above the ${formatInr(salaryConfig.esiLimit)} ESI cap.`,
+      });
+    }
+  }
+
+  if (salaryConfig.pfOn) {
+    const uncappedCount = employees.filter(
+      (e) => (e.gross * salaryConfig.basic) / 100 * (salaryConfig.pf / 100) > salaryConfig.pfCap
+    ).length;
+    findings.push({
+      id: 'pf-cap',
+      severity: 'info',
+      title: `PF Statutory Cap Active (${uncappedCount} capped)`,
+      detail: `${uncappedCount} employees hit the ${formatInr(salaryConfig.pfCap)}/mo PF ceiling at ${salaryConfig.basic}% Basic.`,
+    });
+  }
+
+  if (salaryConfig.otMult < 2) {
+    findings.push({
+      id: 'ot-mult',
+      severity: 'medium',
+      title: 'Overtime Multiplier Below 2x',
+      detail: `Current OT rate is ${salaryConfig.otMult}x; standard hospital/labor norms typically mandate 2.0x.`,
+    });
+  }
+
+  return findings;
 }

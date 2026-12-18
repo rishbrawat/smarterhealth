@@ -282,6 +282,46 @@ export const apiClient = {
       body: JSON.stringify(payload),
     }),
 
+  parseHrmsStaffText: (rawText: string) =>
+    httpRequest<{
+      employees: Array<{
+        name: string;
+        dept: string;
+        role: string;
+        shift: 'Day' | 'Night';
+        gross: number;
+      }>;
+      usedGemini: boolean;
+    }>('/api/hrms/ai/parse-staff', {
+      method: 'POST',
+      body: JSON.stringify({ rawText }),
+    }),
+
+  bulkCreateHrmsEmployees: (
+    payload: Array<{
+      name: string;
+      dept: string;
+      role: string;
+      shift: 'Day' | 'Night';
+      gross: number;
+    }>
+  ) =>
+    httpRequest<
+      Array<{
+        employeeId: number;
+        employeeCode: string;
+        name: string;
+        dept: string;
+        role: string;
+        shift: 'Day' | 'Night';
+        gross: number;
+        userId: string | null;
+      }>
+    >('/api/hrms/employees/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   createHrmsEmployee: (payload: {
     name: string;
     dept: string;

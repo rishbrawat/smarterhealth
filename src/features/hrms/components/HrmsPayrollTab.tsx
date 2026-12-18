@@ -8,16 +8,19 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { PAYROLL_STATUS_LABEL } from '../data/hrmsConfig';
+import { PAYROLL_STATUS_LABELS } from '../data/hrmsConfig';
 import type {
-  CustomPayComponent,
+  CustomSalaryComponent,
   HrmsEmployee,
-  PayrollRow,
   PayrollStatus,
   SalaryConfig,
 } from '../types/hrms.types';
-import { computePayroll, type AttendanceOverrides } from '../utils/hrmsEngine';
-import { formatInr, formatMonthName } from '../utils/hrmsFormatters';
+import {
+  calculateMonthlyPayroll,
+  type AttendanceOverrides,
+  type PayrollBreakdown,
+} from '../utils/hrmsEngine';
+import { formatInr, formatMonthLabel } from '../utils/hrmsFormatters';
 
 interface HrmsPayrollTabProps {
   employees: HrmsEmployee[];
@@ -26,7 +29,7 @@ interface HrmsPayrollTabProps {
   todayKey: string;
   payrollStatuses: Record<string, PayrollStatus>;
   salaryConfig: SalaryConfig;
-  customComponents: CustomPayComponent[];
+  customComponents: CustomSalaryComponent[];
   overrides: AttendanceOverrides;
   onChangePayMonth: (month: string) => void;
   onSetPayrollStatus: (month: string, status: PayrollStatus) => void;
@@ -52,7 +55,7 @@ export function HrmsPayrollTab({
   onChangePayMonth,
   onSetPayrollStatus,
 }: HrmsPayrollTabProps) {
-  const [selectedPayslip, setSelectedPayslip] = useState<PayrollRow | null>(null);
+  const [selectedPayslip, setSelectedPayslip] = useState<PayrollBreakdown | null>(null);
 
   const status: PayrollStatus = payrollStatuses[payMonth] ?? 'draft';
   const stepIndex = PAY_STEPS.indexOf(status);
@@ -61,21 +64,21 @@ export function HrmsPayrollTab({
   const rows = useMemo(
     () =>
       employees.map((emp) =>
-        computePayroll(emp, payMonth, todayKey, overrides, salaryConfig, customComponents)
+        calculateMonthlyPayroll(emp, payMonth, overrides, salaryConfig, customComponents)
       ),
-    [employees, payMonth, todayKey, overrides, salaryConfig, customComponents]
+    [employees, payMonth, overrides, salaryConfig, customComponents]
   );
 
   const totals = useMemo(() => {
     return rows.reduce(
       (acc, r) => {
-        acc.earn += r.earn;
-        acc.ded += r.ded;
-        acc.net += r.net;
+        acc.earn += r.grossEarnings;
+        acc.ded += r.totalDeductions;
+        acc.net += r.netPay;
         acc.pf += r.pf;
         acc.tds += r.tds;
-        acc.lopAmt += r.lopAmt;
-        acc.lopDays += r.summary.lop;
+        acc.lopAmt += r.lopAmount;
+        acc.lopDays += r.attendance.lop;
         return acc;
       },
       { earn: 0, ded: 0, net: 0, pf: 0, tds: 0, lopAmt: 0, lopDays: 0 }
@@ -96,11 +99,11 @@ export function HrmsPayrollTab({
     const lines = rows.map((r) => [
       r.employee.id,
       `"${r.employee.name.replace(/"/g, '""')}"`,
-      r.summary.paid,
-      r.summary.lop,
-      Math.round(r.earn),
-      Math.round(r.ded),
-      Math.round(r.net),
+      r.attendance.paid,
+      r.attendance.lop,
+      Math.round(r.grossEarnings),
+      Math.round(r.totalDeductions),
+      Math.round(r.netPay),
     ]);
     const csv = [header.join(','), ...lines.map((l) => l.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -125,7 +128,7 @@ export function HrmsPayrollTab({
           >
             {months.map((m) => (
               <option key={m} value={m}>
-                {formatMonthName(m)}
+                {formatMonthLabel(m)}
               </option>
             ))}
           </select>
@@ -196,7 +199,7 @@ export function HrmsPayrollTab({
 
       {isOpenMonth && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-          <strong>{formatMonthName(payMonth)}</strong> is still open — figures below are a live
+          <strong>{formatMonthLabel(payMonth)}</strong> is still open — figures below are a live
           projection and payroll cannot be locked until the month ends.
         </div>
       )}
@@ -247,9 +250,9 @@ export function HrmsPayrollTab({
           <tbody className="divide-y divide-slate-100">
             {rows.map((r) => {
               const flag =
-                r.summary.lop >= 3
+                r.attendance.lop >= 3
                   ? 'High LOP'
-                  : r.summary.late >= 4
+                  : r.attendance.late >= 4
                   ? 'Frequent late'
                   : '';
               return (
@@ -261,17 +264,17 @@ export function HrmsPayrollTab({
                     </div>
                   </td>
                   <td className="px-3 py-3 text-right tabular-nums">
-                    {r.summary.paid}/{r.summary.days}
+                    {r.attendance.paid}/{r.attendance.days}
                   </td>
-                  <td className="px-3 py-3 text-right tabular-nums">{r.summary.lop}</td>
-                  <td className="px-3 py-3 text-right tabular-nums">{r.summary.ot}</td>
-                  <td className="px-3 py-3 text-right tabular-nums">{formatInr(r.earn)}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{r.attendance.lop}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{r.attendance.ot}</td>
+                  <td className="px-3 py-3 text-right tabular-nums">{formatInr(r.grossEarnings)}</td>
                   <td className="px-3 py-3 text-right tabular-nums">{formatInr(r.pf)}</td>
                   <td className="px-3 py-3 text-right tabular-nums">{formatInr(r.esi)}</td>
                   <td className="px-3 py-3 text-right tabular-nums">{formatInr(r.pt)}</td>
                   <td className="px-3 py-3 text-right tabular-nums">{formatInr(r.tds)}</td>
                   <td className="px-3 py-3 text-right font-semibold text-slate-900 tabular-nums">
-                    {formatInr(r.net)}
+                    {formatInr(r.netPay)}
                   </td>
                   <td className="px-3 py-3">
                     {flag && (
@@ -310,7 +313,7 @@ export function HrmsPayrollTab({
             <div className="flex items-start justify-between">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">Smart Hospital Pvt. Ltd.</h3>
-                <p className="text-sm text-slate-500">Payslip – {formatMonthName(payMonth)}</p>
+                <p className="text-sm text-slate-500">Payslip – {formatMonthLabel(payMonth)}</p>
               </div>
               <div className="flex items-center gap-2">
                 <span
@@ -320,7 +323,7 @@ export function HrmsPayrollTab({
                       : 'bg-amber-100 text-amber-800'
                   }`}
                 >
-                  {PAYROLL_STATUS_LABEL[status]}
+                  {PAYROLL_STATUS_LABELS[status]}
                 </span>
                 <button
                   type="button"
@@ -338,8 +341,8 @@ export function HrmsPayrollTab({
               </div>
               <div className="text-xs text-slate-500">
                 {selectedPayslip.employee.role}, {selectedPayslip.employee.dept} · Paid days{' '}
-                {selectedPayslip.summary.paid}/{selectedPayslip.summary.days} (LOP{' '}
-                {selectedPayslip.summary.lop})
+                {selectedPayslip.attendance.paid}/{selectedPayslip.attendance.days} (LOP{' '}
+                {selectedPayslip.attendance.lop})
               </div>
             </div>
 
@@ -359,25 +362,25 @@ export function HrmsPayrollTab({
                   </div>
                   <div className="flex justify-between">
                     <span>Special allowance</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.spl)}</span>
+                    <span className="tabular-nums">{formatInr(selectedPayslip.special)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Overtime ({selectedPayslip.summary.ot} h)</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.ot)}</span>
+                    <span>Overtime ({selectedPayslip.attendance.ot} h)</span>
+                    <span className="tabular-nums">{formatInr(selectedPayslip.overtime)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Night allowance ({selectedPayslip.summary.nights})</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.night)}</span>
+                    <span>Night allowance ({selectedPayslip.attendance.nights})</span>
+                    <span className="tabular-nums">{formatInr(selectedPayslip.nightAllowance)}</span>
                   </div>
                   {selectedPayslip.extraEarnings.map((x) => (
                     <div key={x.name} className="flex justify-between">
                       <span>{x.name}</span>
-                      <span className="tabular-nums">{formatInr(x.value)}</span>
+                      <span className="tabular-nums">{formatInr(x.amount)}</span>
                     </div>
                   ))}
                   <div className="flex justify-between border-t border-slate-200 pt-2 font-semibold">
                     <span>Total Earnings</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.earn)}</span>
+                    <span className="tabular-nums">{formatInr(selectedPayslip.grossEarnings)}</span>
                   </div>
                 </div>
               </div>
@@ -406,12 +409,12 @@ export function HrmsPayrollTab({
                   {selectedPayslip.extraDeductions.map((x) => (
                     <div key={x.name} className="flex justify-between">
                       <span>{x.name}</span>
-                      <span className="tabular-nums">{formatInr(x.value)}</span>
+                      <span className="tabular-nums">{formatInr(x.amount)}</span>
                     </div>
                   ))}
                   <div className="flex justify-between border-t border-slate-200 pt-2 font-semibold">
                     <span>Total Deductions</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.ded)}</span>
+                    <span className="tabular-nums">{formatInr(selectedPayslip.totalDeductions)}</span>
                   </div>
                 </div>
               </div>
@@ -420,7 +423,7 @@ export function HrmsPayrollTab({
             <div className="mt-4 rounded-xl bg-[#e8f6f3] p-4 text-center">
               <div className="text-xs font-medium text-[#1f8474]">Net Pay</div>
               <div className="text-2xl font-bold text-[#2DA995]">
-                {formatInr(selectedPayslip.net)}
+                {formatInr(selectedPayslip.netPay)}
               </div>
             </div>
 
