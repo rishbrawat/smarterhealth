@@ -96,7 +96,7 @@ export function HrmsBulkDataModal({
 
   const handleAiParse = async () => {
     if (!rawText.trim()) {
-      toast.error('Paste some text or upload a file first.');
+      toast.error('Paste text or upload a file first.');
       return;
     }
     setAiParsing(true);
@@ -112,18 +112,18 @@ export function HrmsBulkDataModal({
         );
         toast.success(
           res.usedGemini
-            ? `Gemini AI extracted ${res.employees.length} staff records`
+            ? `Extracted ${res.employees.length} staff records with AI`
             : `Extracted ${res.employees.length} records`
         );
       } else {
         const local = parseBulkStaffInput(rawText);
         setDrafts(local);
-        toast.info(`Parsed ${local.length} records using local engine`);
+        toast.info(`Parsed ${local.length} records`);
       }
     } catch {
       const local = parseBulkStaffInput(rawText);
       setDrafts(local);
-      toast.info(`Parsed ${local.length} records locally`);
+      toast.info(`Parsed ${local.length} records`);
     } finally {
       setAiParsing(false);
     }
@@ -155,7 +155,7 @@ export function HrmsBulkDataModal({
         gross: Number(r.gross),
       }));
       onImported(mapped);
-      toast.success(`Imported ${mapped.length} staff records to database`);
+      toast.success(`Imported ${mapped.length} staff records`);
       setRawText('');
       setDrafts([]);
       onClose();
@@ -184,58 +184,58 @@ export function HrmsBulkDataModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-[var(--rule)] bg-[var(--surface)] shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--rule)] px-6 py-4">
           <div className="flex items-center gap-2.5">
-            <FileSpreadsheet className="h-5 w-5 text-[#2DA995]" />
+            <FileSpreadsheet className="h-5 w-5 text-[var(--accent)]" />
             <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Multi-People Data Importer & Exporter
+              <h3 className="text-base font-semibold text-[var(--ink)]">
+                Staff Data Import & Export
               </h3>
-              <p className="text-xs text-slate-500">
-                Import from CSV, JSON, TSV, or unstructured text · Export full directory & payroll
+              <p className="text-xs text-[var(--ink-muted)]">
+                Import multiple staff from CSV, JSON, or pasted notes · Export directory & payroll
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            className="rounded-md p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex gap-2 border-b border-slate-200 bg-slate-50 px-6 py-2.5">
+        <div className="flex items-center gap-2 border-b border-[var(--rule)] bg-[var(--surface-subtle)] px-6 py-2.5">
           <button
             type="button"
             onClick={() => setMode('import')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
               mode === 'import'
-                ? 'bg-[#2DA995] text-white'
-                : 'bg-white text-slate-600 hover:text-slate-900'
+                ? 'bg-[var(--accent-cta)] text-white'
+                : 'bg-[var(--surface)] border border-[var(--rule)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
             }`}
           >
             <Upload className="h-3.5 w-3.5" />
-            Bulk Import (Files / Text)
+            Import Staff
           </button>
           <button
             type="button"
             onClick={() => setMode('export')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
               mode === 'export'
-                ? 'bg-[#2DA995] text-white'
-                : 'bg-white text-slate-600 hover:text-slate-900'
+                ? 'bg-[var(--accent-cta)] text-white'
+                : 'bg-[var(--surface)] border border-[var(--rule)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
             }`}
           >
             <Download className="h-3.5 w-3.5" />
-            Bulk Export ({employees.length} staff)
+            Export ({employees.length})
           </button>
         </div>
 
@@ -254,17 +254,17 @@ export function HrmsBulkDataModal({
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    Upload CSV / JSON / TXT
+                    Choose File
                   </button>
                   <button
                     type="button"
                     onClick={() => handleTextChange(SAMPLE_MIXED_TEXT)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                    className="rounded-md border border-[var(--rule)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)]"
                   >
-                    Load mixed text sample
+                    Try Sample
                   </button>
                 </div>
 
@@ -272,10 +272,10 @@ export function HrmsBulkDataModal({
                   type="button"
                   disabled={aiParsing}
                   onClick={handleAiParse}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#e8f6f3] px-3 py-1.5 text-xs font-semibold text-[#1f8474] hover:bg-[#d5efe9] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-tint)] px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-tint-hover)] disabled:opacity-50"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  {aiParsing ? 'AI Extracting...' : 'AI Smart Extract (Gemini)'}
+                  {aiParsing ? 'Extracting...' : 'Smart Extract'}
                 </button>
               </div>
 
@@ -283,46 +283,46 @@ export function HrmsBulkDataModal({
                 rows={5}
                 value={rawText}
                 onChange={(e) => handleTextChange(e.target.value)}
-                placeholder="Paste CSV, Excel tab-separated rows, JSON array, or plain English lines (e.g. 'Add Dr. Meera Iyer to Medical as Surgeon on Night shift salary 180000')..."
-                className="w-full rounded-xl border border-slate-200 p-3 font-mono text-xs outline-none focus:border-[#2DA995]"
+                placeholder="Paste CSV rows, Excel columns, JSON, or plain notes (e.g. 'Add Dr. Meera Iyer to Medical as Surgeon on Night shift salary 180000')..."
+                className="w-full rounded-md border border-[var(--rule)] bg-[var(--surface)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] outline-none focus:border-[var(--accent)]"
               />
 
               {drafts.length > 0 && (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-700">
-                      Preview ({validDrafts.length} ready / {drafts.length} total)
-                    </span>
+                  <div className="text-xs font-medium text-[var(--ink-secondary)]">
+                    Preview ({validDrafts.length} ready of {drafts.length})
                   </div>
-                  <div className="max-h-56 overflow-y-auto rounded-xl border border-slate-200">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead className="bg-slate-50 text-slate-500">
+                  <div className="max-h-56 overflow-y-auto rounded-md border border-[var(--rule)]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[var(--surface-subtle)] text-[var(--ink-muted)]">
                         <tr>
-                          <th className="px-3 py-2">Name</th>
-                          <th className="px-3 py-2">Dept</th>
-                          <th className="px-3 py-2">Role</th>
-                          <th className="px-3 py-2">Shift</th>
-                          <th className="px-3 py-2 text-right">Gross</th>
-                          <th className="px-3 py-2">Status</th>
+                          <th className="px-3 py-2 font-medium">Name</th>
+                          <th className="px-3 py-2 font-medium">Dept</th>
+                          <th className="px-3 py-2 font-medium">Role</th>
+                          <th className="px-3 py-2 font-medium">Shift</th>
+                          <th className="px-3 py-2 text-right font-medium">Gross</th>
+                          <th className="px-3 py-2 font-medium">Status</th>
                           <th className="px-2 py-2" />
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-[var(--rule)]">
                         {drafts.map((d, idx) => (
                           <tr key={idx}>
-                            <td className="px-3 py-2 font-medium text-slate-900">{d.name || '—'}</td>
-                            <td className="px-3 py-2">{d.dept}</td>
-                            <td className="px-3 py-2">{d.role}</td>
-                            <td className="px-3 py-2">{d.shift}</td>
-                            <td className="px-3 py-2 text-right tabular-nums">
+                            <td className="px-3 py-2 font-medium text-[var(--ink)]">
+                              {d.name || '—'}
+                            </td>
+                            <td className="px-3 py-2 text-[var(--ink-secondary)]">{d.dept}</td>
+                            <td className="px-3 py-2 text-[var(--ink-secondary)]">{d.role}</td>
+                            <td className="px-3 py-2 text-[var(--ink-secondary)]">{d.shift}</td>
+                            <td className="px-3 py-2 text-right tabular-nums text-[var(--ink)]">
                               {formatInr(d.gross)}
                             </td>
                             <td className="px-3 py-2">
                               <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                className={`px-2 py-0.5 rounded-full border text-[10px] font-medium ${
                                   d.issue
-                                    ? 'bg-rose-100 text-rose-700'
-                                    : 'bg-emerald-100 text-emerald-700'
+                                    ? 'bg-[var(--alert-error-bg)] border-[var(--alert-error-border)] text-[var(--alert-error-ink)]'
+                                    : 'bg-[var(--alert-success-bg)] border-[var(--alert-success-border)] text-[var(--alert-success-ink)]'
                                 }`}
                               >
                                 {d.issue ?? 'Ready'}
@@ -334,7 +334,7 @@ export function HrmsBulkDataModal({
                                 onClick={() =>
                                   setDrafts((prev) => prev.filter((_, i) => i !== idx))
                                 }
-                                className="text-slate-400 hover:text-rose-600"
+                                className="text-[var(--ink-muted)] hover:text-[var(--alert-error-ink)]"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -351,7 +351,7 @@ export function HrmsBulkDataModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700"
+                  className="rounded-md border border-[var(--rule)] bg-[var(--surface)] px-4 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
                 >
                   Cancel
                 </button>
@@ -359,7 +359,7 @@ export function HrmsBulkDataModal({
                   type="button"
                   disabled={validDrafts.length === 0 || importing}
                   onClick={handleCommitImport}
-                  className="rounded-lg bg-[#2DA995] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1f8474] disabled:opacity-45"
+                  className="rounded-md bg-[var(--accent-cta)] px-4 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-cta-hover)] disabled:opacity-45"
                 >
                   {importing ? 'Importing...' : `Import ${validDrafts.length} Employees`}
                 </button>
@@ -368,16 +368,16 @@ export function HrmsBulkDataModal({
           ) : (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   {(['csv', 'json', 'tsv', 'text'] as const).map((fmt) => (
                     <button
                       key={fmt}
                       type="button"
                       onClick={() => setExportFormat(fmt)}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold uppercase ${
+                      className={`rounded-md border px-3 py-1.5 text-xs font-medium uppercase ${
                         exportFormat === fmt
-                          ? 'border-[#2DA995] bg-[#e8f6f3] text-[#1f8474]'
-                          : 'border-slate-200 bg-white text-slate-600'
+                          ? 'border-[var(--accent-border)] bg-[var(--accent-tint)] text-[var(--accent)]'
+                          : 'border-[var(--rule)] bg-[var(--surface)] text-[var(--ink-secondary)] hover:text-[var(--ink)]'
                       }`}
                     >
                       {fmt}
@@ -385,14 +385,14 @@ export function HrmsBulkDataModal({
                   ))}
                 </div>
 
-                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-secondary)]">
                   <input
                     type="checkbox"
                     checked={includePayroll}
                     onChange={(e) => setIncludePayroll(e.target.checked)}
-                    className="h-4 w-4 accent-[#2DA995]"
+                    className="h-4 w-4 accent-[var(--accent)]"
                   />
-                  Include {payMonth} payroll metrics
+                  Include {payMonth} payroll summary
                 </label>
               </div>
 
@@ -400,7 +400,7 @@ export function HrmsBulkDataModal({
                 readOnly
                 rows={10}
                 value={exportOutput}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-800 outline-none"
+                className="w-full rounded-md border border-[var(--rule)] bg-[var(--surface-subtle)] p-3 font-mono text-xs text-[var(--ink)] outline-none"
               />
 
               <div className="flex justify-end gap-2">
@@ -408,17 +408,17 @@ export function HrmsBulkDataModal({
                   type="button"
                   onClick={() => {
                     navigator.clipboard.writeText(exportOutput);
-                    toast.success('Copied exported data to clipboard');
+                    toast.success('Copied to clipboard');
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
                 >
                   <Copy className="h-3.5 w-3.5" />
-                  Copy Text
+                  Copy
                 </button>
                 <button
                   type="button"
                   onClick={handleDownloadExport}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2DA995] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1f8474]"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-cta)] px-4 py-1.5 text-xs font-medium text-white hover:bg-[var(--accent-cta-hover)]"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Download {exportFormat.toUpperCase()}

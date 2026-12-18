@@ -303,10 +303,10 @@ export function HrmsPage() {
         <button
           type="button"
           onClick={() => setAiOpen(true)}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-[#2DA995] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#1f8474]"
+          className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-tint)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-tint-hover)]"
         >
           <Sparkles className="h-3.5 w-3.5" />
-          AI Agent & Utils
+          HR Assistant
         </button>
       </div>
 

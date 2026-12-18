@@ -1,21 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
-  Activity,
-  AlertTriangle,
-  Bot,
-  Calculator,
-  CalendarClock,
-  Check,
   Copy,
   FileSpreadsheet,
-  FileText,
   Send,
-  ShieldAlert,
   Sparkles,
-  TrendingUp,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { apiClient } from '../../../shared/api/apiClient';
+import { SegmentedControl } from '../../../shared/ui/Primitives';
 import type {
   CustomSalaryComponent,
   HrmsEmployee,
@@ -37,7 +30,6 @@ import {
   type LocalAiAction,
 } from '../utils/hrmsAiUtils';
 import { formatInr, formatMonthLabel } from '../utils/hrmsFormatters';
-import { apiClient } from '../../../shared/api/apiClient';
 
 interface HrmsAiAssistantProps {
   open: boolean;
@@ -54,7 +46,7 @@ interface HrmsAiAssistantProps {
   onOpenBulkModal?: () => void;
 }
 
-type AiPanelTab = 'chat' | 'anomalies' | 'fatigue' | 'roster' | 'simulator' | 'memos';
+type DrawerSection = 'assistant' | 'workforce' | 'planning';
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -75,14 +67,14 @@ export function HrmsAiAssistant({
   onApplyRosterOverrides,
   onOpenBulkModal,
 }: HrmsAiAssistantProps) {
-  const [tab, setTab] = useState<AiPanelTab>('chat');
+  const [section, setSection] = useState<DrawerSection>('assistant');
   const [swapTargetId, setSwapTargetId] = useState<string>('');
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'assistant',
-      text: 'Hi! I am your Smart Hospital HRMS AI Agent. Ask me to analyze payroll, detect attendance anomalies, simulate salary changes, or run actions like "Approve all pending sick leaves" or "Set OT rate to 2.5".',
+      text: 'Ask about payroll totals, attendance flags, leave impact, or run quick actions like "Approve all pending sick leaves" or "Set OT rate to 2.5".',
     },
   ]);
   const [memoKind, setMemoKind] = useState<'executive_summary' | 'late_warning' | 'lop_notice'>(
@@ -231,7 +223,7 @@ export function HrmsAiAssistant({
       const res = await apiClient.askHrmsAi({
         prompt: q,
         month: payMonth,
-        contextSummary: `${contextSummary}\nAnomalies: ${anomalies.length}\nPending Leaves: ${leaveImpacts.length}`,
+        contextSummary: `${contextSummary}\nFlags: ${anomalies.length}\nPending Leaves: ${leaveImpacts.length}`,
       });
       setMessages((prev) => [...prev, { role: 'assistant', text: res.reply }]);
     } catch {
@@ -239,7 +231,7 @@ export function HrmsAiAssistant({
         ...prev,
         {
           role: 'assistant',
-          text: `Here is a live local summary for ${formatMonthLabel(payMonth)}: ${anomalies.length} anomalies detected, ${leaveImpacts.length} pending leaves. Try commands like "Approve all pending sick leaves", "Set OT rate to 2.5", or "Add 1500 Medical allowance".`,
+          text: `${formatMonthLabel(payMonth)} snapshot: ${anomalies.length} attendance flags, ${leaveImpacts.length} pending leaves. You can also run commands like "Approve all pending sick leaves" or "Set OT rate to 2.5".`,
         },
       ]);
     } finally {
@@ -248,25 +240,27 @@ export function HrmsAiAssistant({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-[var(--scrim)]" onClick={onClose}>
       <div
-        className="flex h-full w-full max-w-lg flex-col bg-white shadow-2xl"
+        className="flex h-full w-full max-w-xl flex-col border-l border-[var(--rule)] bg-[var(--surface)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--rule)] px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e8f6f3] text-[#2DA995]">
-              <Sparkles className="h-5 w-5" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--accent-border)] bg-[var(--accent-tint)] text-[var(--accent)]">
+              <Sparkles className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">HRMS AI Agent & Utils</h3>
-              <p className="text-xs text-slate-500">
-                {anomalies.length} anomalies · {formatMonthLabel(payMonth)}
+              <h3 className="text-sm font-semibold text-[var(--ink)]">HR Assistant</h3>
+              <p className="text-xs text-[var(--ink-muted)]">
+                {formatMonthLabel(payMonth)} · {anomalies.length} flags · {leaveImpacts.length}{' '}
+                pending leaves
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+
+          <div className="flex items-center gap-2">
             {onOpenBulkModal && (
               <button
                 type="button"
@@ -274,109 +268,92 @@ export function HrmsAiAssistant({
                   onClose();
                   onOpenBulkModal();
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-[#2DA995]" />
+                <FileSpreadsheet className="h-3.5 w-3.5 text-[var(--accent)]" />
                 Bulk Data
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="rounded-md p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Sub-tabs */}
-        <div className="flex flex-wrap gap-1 border-b border-slate-200 bg-slate-50 px-4 py-2">
-          {(
-            [
-              { id: 'chat', label: 'AI Agent', icon: Bot },
-              { id: 'anomalies', label: `Anomalies (${anomalies.length})`, icon: AlertTriangle },
-              { id: 'fatigue', label: 'Fatigue', icon: Activity },
-              { id: 'roster', label: 'Roster & Swap', icon: CalendarClock },
-              { id: 'simulator', label: 'What-If & Audit', icon: Calculator },
-              { id: 'memos', label: 'Memos & Leave', icon: FileText },
-            ] as const
-          ).map((t) => {
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  tab === t.id
-                    ? 'bg-white text-[#1f8474] shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {t.label}
-              </button>
-            );
-          })}
+        {/* Clean 3-mode switcher */}
+        <div className="border-b border-[var(--rule)] bg-[var(--surface-subtle)] px-5 py-2.5">
+          <SegmentedControl
+            ariaLabel="HR Assistant section"
+            value={section}
+            onChange={setSection}
+            options={[
+              { value: 'assistant', label: 'Ask HR' },
+              { value: 'workforce', label: `Workforce (${anomalies.length})` },
+              { value: 'planning', label: 'Forecast & Memos' },
+            ]}
+          />
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5">
-          {tab === 'chat' && (
+          {section === 'assistant' && (
             <div className="flex h-full flex-col justify-between gap-4">
               <div className="space-y-3">
                 {messages.map((m, i) => (
                   <div
                     key={i}
-                    className={`rounded-xl px-3.5 py-2.5 text-sm whitespace-pre-wrap ${
+                    className={`rounded-lg px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
                       m.role === 'user'
-                        ? 'ml-8 bg-[#2DA995] text-white'
-                        : 'mr-6 border border-slate-200 bg-slate-50 text-slate-800'
+                        ? 'ml-10 bg-[var(--accent-cta)] text-white'
+                        : 'mr-6 border border-[var(--rule)] bg-[var(--surface-subtle)] text-[var(--ink)]'
                     }`}
                   >
                     {m.text}
                   </div>
                 ))}
                 {loading && (
-                  <div className="mr-6 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500">
-                    Thinking...
+                  <div className="mr-6 rounded-lg border border-[var(--rule)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--ink-muted)]">
+                    Analyzing records...
                   </div>
                 )}
               </div>
 
-              <div className="space-y-2 border-t border-slate-100 pt-3">
+              <div className="space-y-2.5 border-t border-[var(--rule)] pt-3">
                 <div className="flex flex-wrap gap-1.5">
                   {[
+                    'Summarize payroll & risks',
                     'Approve all pending sick leaves',
                     'Set OT rate to 2.5',
-                    'Add 1500 Medical allowance',
-                    'Summarize payroll & risks',
                   ].map((chip) => (
                     <button
                       key={chip}
                       type="button"
                       onClick={() => handleSend(chip)}
-                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:border-[#2DA995] hover:text-[#1f8474]"
+                      className="rounded-md border border-[var(--rule)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs text-[var(--ink-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--ink)]"
                     >
                       {chip}
                     </button>
                   ))}
                 </div>
+
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                    placeholder="Ask or command HRMS AI..."
-                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-[#2DA995]"
+                    placeholder="Ask a question or give a command..."
+                    className="flex-1 rounded-md border border-[var(--rule)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] outline-none focus:border-[var(--accent)]"
                   />
                   <button
                     type="button"
                     disabled={loading}
                     onClick={() => handleSend()}
-                    className="inline-flex items-center justify-center rounded-xl bg-[#2DA995] px-3.5 text-white hover:bg-[#1f8474] disabled:opacity-50"
+                    className="inline-flex items-center justify-center rounded-md bg-[var(--accent-cta)] px-3.5 text-white hover:bg-[var(--accent-cta-hover)] disabled:opacity-45"
                   >
                     <Send className="h-4 w-4" />
                   </button>
@@ -385,92 +362,111 @@ export function HrmsAiAssistant({
             </div>
           )}
 
-          {tab === 'anomalies' && (
-            <div className="space-y-3">
-              {anomalies.length === 0 ? (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
-                  No attendance or staffing anomalies detected for {formatMonthLabel(payMonth)}.
-                </div>
-              ) : (
-                anomalies.map((a) => (
-                  <div
-                    key={a.id}
-                    className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-900">{a.title}</span>
+          {section === 'workforce' && (
+            <div className="space-y-6">
+              {/* Attention & Statutory */}
+              <section className="space-y-2.5">
+                <h4 className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  Needs Attention & Compliance
+                </h4>
+                {anomalies.length === 0 && statutoryFindings.length === 0 ? (
+                  <p className="rounded-lg border border-[var(--rule)] bg-[var(--surface-subtle)] p-3 text-xs text-[var(--ink-secondary)]">
+                    No attendance flags or compliance issues for {formatMonthLabel(payMonth)}.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--rule)] rounded-lg border border-[var(--rule)]">
+                    {anomalies.slice(0, 6).map((a) => (
+                      <div key={a.id} className="p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-[var(--ink)]">{a.title}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-[10px] font-medium uppercase ${
+                              a.severity === 'high'
+                                ? 'bg-[var(--alert-error-bg)] border-[var(--alert-error-border)] text-[var(--alert-error-ink)]'
+                                : 'bg-[var(--alert-warn-bg)] border-[var(--alert-warn-border)] text-[var(--alert-warn-ink)]'
+                            }`}
+                          >
+                            {a.category}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[var(--ink-secondary)]">{a.detail}</p>
+                      </div>
+                    ))}
+                    {statutoryFindings.map((f) => (
+                      <div key={f.id} className="p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-[var(--ink)]">{f.title}</span>
+                          <span className="px-2 py-0.5 rounded-full border border-[var(--rule)] bg-[var(--surface-subtle)] text-[10px] font-medium uppercase text-[var(--ink-secondary)]">
+                            Audit
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[var(--ink-secondary)]">{f.detail}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Fatigue Watch */}
+              <section className="space-y-2.5">
+                <h4 className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  Shift Fatigue Watch
+                </h4>
+                <div className="divide-y divide-[var(--rule)] rounded-lg border border-[var(--rule)]">
+                  {fatigueRisks.slice(0, 5).map((f) => (
+                    <div key={f.employeeId} className="flex items-center justify-between p-3 text-xs">
+                      <div className="min-w-0 pr-3">
+                        <div className="font-medium text-[var(--ink)]">
+                          {f.employeeName}{' '}
+                          <span className="font-normal text-[var(--ink-muted)]">
+                            · {f.dept} ({f.shift})
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[var(--ink-secondary)]">
+                          {f.drivers.length > 0 ? f.drivers.join(' · ') : f.recommendation}
+                        </div>
+                      </div>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase ${
-                          a.severity === 'high'
-                            ? 'bg-rose-100 text-rose-700'
-                            : 'bg-amber-100 text-amber-800'
+                        className={`shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-medium tabular-nums ${
+                          f.level === 'Critical'
+                            ? 'bg-[var(--alert-error-bg)] border-[var(--alert-error-border)] text-[var(--alert-error-ink)]'
+                            : f.level === 'Elevated'
+                            ? 'bg-[var(--alert-warn-bg)] border-[var(--alert-warn-border)] text-[var(--alert-warn-ink)]'
+                            : 'bg-[var(--alert-success-bg)] border-[var(--alert-success-border)] text-[var(--alert-success-ink)]'
                         }`}
                       >
-                        {a.severity}
+                        {f.score}/100
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-slate-600">{a.detail}</p>
-                    <p className="mt-2 text-xs font-medium text-[#1f8474]">
-                      Suggested: {a.suggestedAction}
-                    </p>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-
-          {tab === 'fatigue' && (
-            <div className="space-y-3">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-                Clinical Burnout Guardrail scores night-shift load, overtime hours, and missing rest
-                days to protect ICU/ward safety.
-              </div>
-              {fatigueRisks.map((f) => (
-                <div key={f.employeeId} className="rounded-xl border border-slate-200 p-3.5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-sm font-semibold text-slate-900">
-                        {f.employeeName}
-                      </span>
-                      <span className="ml-1.5 text-xs text-slate-500">
-                        {f.dept} · {f.shift}
-                      </span>
-                    </div>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                        f.level === 'Critical'
-                          ? 'bg-rose-100 text-rose-700'
-                          : f.level === 'Elevated'
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-emerald-100 text-emerald-700'
-                      }`}
-                    >
-                      {f.score}/100 · {f.level}
-                    </span>
-                  </div>
-                  {f.drivers.length > 0 && (
-                    <div className="mt-1.5 text-xs text-slate-500">
-                      Signals: {f.drivers.join(' · ')}
-                    </div>
-                  )}
-                  <div className="mt-1.5 text-xs font-medium text-[#1f8474]">
-                    {f.recommendation}
-                  </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
+              </section>
 
-          {tab === 'roster' && (
-            <div className="space-y-5">
-              <div>
-                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Autonomous Shift-Swap Finder
-                </h4>
+              {/* Shift Cover & Smart Roster */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                    Shift Cover & Roster
+                  </h4>
+                  {onApplyRosterOverrides && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onApplyRosterOverrides(smartRoster.overridesPatch);
+                        toast.success('Balanced roster applied to attendance');
+                      }}
+                      className="rounded-md bg-[var(--accent-cta)] px-2.5 py-1 text-xs font-medium text-white hover:bg-[var(--accent-cta-hover)]"
+                    >
+                      Apply Smart Roster
+                    </button>
+                  )}
+                </div>
+
                 <select
+                  aria-label="Find shift cover for employee"
                   value={activeSwapTarget}
                   onChange={(e) => setSwapTargetId(e.target.value)}
-                  className="mb-3 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium"
+                  className="w-full rounded-md border border-[var(--rule)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--ink)]"
                 >
                   {employees.map((e) => (
                     <option key={e.id} value={e.id}>
@@ -478,166 +474,100 @@ export function HrmsAiAssistant({
                     </option>
                   ))}
                 </select>
-                <div className="space-y-2">
-                  {swapCandidates.map((c) => (
-                    <div key={c.employee.id} className="rounded-xl border border-slate-200 p-3 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-slate-900">
-                          {c.employee.name} ({c.employee.id})
-                        </span>
-                        <span className="rounded-full bg-[#e8f6f3] px-2 py-0.5 font-bold text-[#1f8474]">
-                          {c.matchScore}% match
-                        </span>
+
+                <div className="divide-y divide-[var(--rule)] rounded-lg border border-[var(--rule)]">
+                  {swapCandidates.slice(0, 3).map((c) => (
+                    <div
+                      key={c.employee.id}
+                      className="flex items-center justify-between gap-2 p-3 text-xs"
+                    >
+                      <div>
+                        <div className="font-medium text-[var(--ink)]">
+                          {c.employee.name}{' '}
+                          <span className="text-[var(--accent)]">({c.matchScore}% match)</span>
+                        </div>
+                        <div className="mt-0.5 text-[var(--ink-muted)]">{c.reason}</div>
                       </div>
-                      <p className="mt-1 text-slate-500">{c.reason}</p>
                       <button
                         type="button"
                         onClick={() => {
                           navigator.clipboard.writeText(c.draftInvite);
-                          toast.success(`Copied swap invite for ${c.employee.name}`);
+                          toast.success(`Copied invite for ${c.employee.name}`);
                         }}
-                        className="mt-2 inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--rule)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
                       >
                         <Copy className="h-3 w-3" />
-                        Copy swap invite
+                        Invite
                       </button>
                     </div>
                   ))}
                 </div>
-              </div>
-
-              <div className="border-t border-slate-200 pt-4">
-                <div className="mb-2 flex items-center justify-between">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    AI Smart Monthly Roster ({formatMonthLabel(payMonth)})
-                  </h4>
-                  {onApplyRosterOverrides && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onApplyRosterOverrides(smartRoster.overridesPatch);
-                        toast.success('AI smart roster applied to attendance grid');
-                      }}
-                      className="rounded-lg bg-[#2DA995] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1f8474]"
-                    >
-                      Apply to Attendance
-                    </button>
-                  )}
-                </div>
-                <div className="max-h-48 space-y-1.5 overflow-y-auto">
-                  {smartRoster.summary.map((r) => (
-                    <div
-                      key={r.employeeId}
-                      className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-1.5 text-xs"
-                    >
-                      <span className="font-medium text-slate-800">
-                        {r.employeeName} ({r.shift})
-                      </span>
-                      <span className="text-slate-500">
-                        {r.plannedPresent} shifts · {r.plannedOff} offs
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              </section>
             </div>
           )}
 
-          {tab === 'simulator' && (
-            <div className="space-y-5">
-              <div>
-                <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  <TrendingUp className="h-3.5 w-3.5" />
-                  What-If Payroll Scenarios
+          {section === 'planning' && (
+            <div className="space-y-6">
+              {/* What-if Scenarios */}
+              <section className="space-y-2.5">
+                <h4 className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  Payroll What-If Scenarios
                 </h4>
-                <div className="space-y-2.5">
+                <div className="divide-y divide-[var(--rule)] rounded-lg border border-[var(--rule)]">
                   {simulations.map((s) => (
-                    <div key={s.label} className="rounded-xl border border-slate-200 p-3">
+                    <div key={s.label} className="p-3 text-xs">
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-semibold text-slate-900">{s.label}</span>
-                        <span
-                          className={`text-xs font-bold ${
-                            s.netDelta >= 0 ? 'text-rose-600' : 'text-emerald-600'
-                          }`}
-                        >
+                        <span className="font-medium text-[var(--ink)]">{s.label}</span>
+                        <span className="font-semibold tabular-nums text-[var(--ink)]">
                           {s.netDelta >= 0 ? '+' : ''}
                           {formatInr(s.netDelta)} / mo
                         </span>
                       </div>
-                      <div className="mt-1 text-xs text-slate-500">
-                        Projected Net: {formatInr(s.projectedTotalNet)} (PF delta:{' '}
+                      <div className="mt-0.5 text-[var(--ink-muted)]">
+                        Projected Net: {formatInr(s.projectedTotalNet)} · PF delta:{' '}
                         {s.pfDelta >= 0 ? '+' : ''}
-                        {formatInr(s.pfDelta)})
+                        {formatInr(s.pfDelta)}
                       </div>
                     </div>
                   ))}
                 </div>
-              </div>
+              </section>
 
-              <div>
-                <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                  Statutory & Salary-Rule Auditor
+              {/* Department Cost */}
+              <section className="space-y-2.5">
+                <h4 className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  Department Payroll Cost
                 </h4>
-                <div className="space-y-2">
-                  {statutoryFindings.map((f) => (
-                    <div key={f.id} className="rounded-xl border border-slate-200 p-3 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-slate-900">{f.title}</span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
-                            f.severity === 'high'
-                              ? 'bg-rose-100 text-rose-700'
-                              : f.severity === 'medium'
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-sky-100 text-sky-700'
-                          }`}
-                        >
-                          {f.severity}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-slate-600">{f.detail}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <h4 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Department Cost Burn
-                </h4>
-                <div className="space-y-2">
+                <div className="divide-y divide-[var(--rule)] rounded-lg border border-[var(--rule)]">
                   {deptBurn.map((d) => (
                     <div
                       key={d.dept}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      className="flex items-center justify-between px-3 py-2 text-xs"
                     >
-                      <div>
-                        <span className="font-semibold text-slate-900">{d.dept}</span>{' '}
-                        <span className="text-slate-500">({d.headcount} staff)</span>
-                      </div>
-                      <div className="font-semibold text-slate-900 tabular-nums">
+                      <span className="text-[var(--ink)]">
+                        <span className="font-medium">{d.dept}</span>{' '}
+                        <span className="text-[var(--ink-muted)]">({d.headcount})</span>
+                      </span>
+                      <span className="font-medium tabular-nums text-[var(--ink)]">
                         {formatInr(d.totalNet)}
-                      </div>
+                      </span>
                     </div>
                   ))}
                 </div>
-              </div>
-            </div>
-          )}
+              </section>
 
-          {tab === 'memos' && (
-            <div className="space-y-5">
-              <div>
-                <div className="mb-2 flex items-center justify-between">
+              {/* Memos & Leave Impact */}
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between">
                   <select
+                    aria-label="Memo template"
                     value={memoKind}
                     onChange={(e) =>
                       setMemoKind(
                         e.target.value as 'executive_summary' | 'late_warning' | 'lop_notice'
                       )
                     }
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium"
+                    className="rounded-md border border-[var(--rule)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--ink)]"
                   >
                     <option value="executive_summary">Executive Payroll Brief</option>
                     <option value="late_warning">Punctuality Advisory</option>
@@ -647,50 +577,47 @@ export function HrmsAiAssistant({
                     type="button"
                     onClick={() => {
                       navigator.clipboard.writeText(memoText);
-                      toast('Memo copied to clipboard');
+                      toast.success('Memo copied');
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--rule)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
                   >
                     <Copy className="h-3.5 w-3.5" />
                     Copy
                   </button>
                 </div>
-                <pre className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800">
+                <pre className="whitespace-pre-wrap rounded-lg border border-[var(--rule)] bg-[var(--surface-subtle)] p-3 font-mono text-xs leading-relaxed text-[var(--ink)]">
                   {memoText}
                 </pre>
-              </div>
 
-              <div>
-                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  AI Leave Impact Analyzer ({leaveImpacts.length} pending)
-                </h4>
-                <div className="space-y-2">
-                  {leaveImpacts.length === 0 ? (
-                    <div className="text-xs text-slate-400">No pending leave requests.</div>
-                  ) : (
-                    leaveImpacts.map((l) => (
-                      <div key={l.leaveId} className="rounded-xl border border-slate-200 p-3 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-slate-900">
-                            {l.employeeName} ({l.type})
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${
-                              l.recommendation === 'Safe to Approve'
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            <Check className="h-3 w-3" />
-                            {l.recommendation}
-                          </span>
+                {leaveImpacts.length > 0 && (
+                  <div className="pt-2 space-y-2">
+                    <h4 className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                      Pending Leave Coverage ({leaveImpacts.length})
+                    </h4>
+                    <div className="divide-y divide-[var(--rule)] rounded-lg border border-[var(--rule)]">
+                      {leaveImpacts.map((l) => (
+                        <div key={l.leaveId} className="p-3 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium text-[var(--ink)]">
+                              {l.employeeName} ({l.type})
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full border text-[10px] font-medium ${
+                                l.recommendation === 'Safe to Approve'
+                                  ? 'bg-[var(--alert-success-bg)] border-[var(--alert-success-border)] text-[var(--alert-success-ink)]'
+                                  : 'bg-[var(--alert-warn-bg)] border-[var(--alert-warn-border)] text-[var(--alert-warn-ink)]'
+                              }`}
+                            >
+                              {l.recommendation}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[var(--ink-muted)]">{l.reason}</p>
                         </div>
-                        <p className="mt-1 text-slate-500">{l.reason}</p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
             </div>
           )}
         </div>
