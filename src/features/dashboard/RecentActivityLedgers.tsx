@@ -5,7 +5,11 @@ import type {
   PreAuthorizationRecord,
 } from '../../shared/types/healthcare';
 import { EmptyLedger } from '../../shared/ui/Primitives';
-import { formatEditorialDate, preAuthStatusInk } from '../../shared/utils/formatters';
+import {
+  PreAuthStatusBadge,
+  RegistrationSourceBadge,
+} from '../../shared/ui/StatusBadge';
+import { formatEditorialDate } from '../../shared/utils/formatters';
 
 interface RecentActivityLedgersProps {
   recentPatients: PatientRecord[];
@@ -83,8 +87,8 @@ export function RecentActivityLedgers({
                         {p.gender} · {p.age} yrs · <span className="font-mono">{p.phone}</span>
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-xs text-[var(--ink-secondary)] whitespace-nowrap">
-                      {p.registrationSource === 'AI' ? 'AI Registration' : 'Manual'}
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <RegistrationSourceBadge source={p.registrationSource} compact />
                     </td>
                     <td className="py-3 px-6 text-right font-mono text-xs tabular-nums text-[var(--ink-muted)] whitespace-nowrap">
                       {formatEditorialDate(p.createdAt)}
@@ -151,10 +155,8 @@ export function RecentActivityLedgers({
                         {pa.insuranceProvider}
                       </div>
                     </td>
-                    <td
-                      className={`py-3 px-4 text-xs font-medium whitespace-nowrap ${preAuthStatusInk(pa.status)}`}
-                    >
-                      {pa.status}
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <PreAuthStatusBadge status={pa.status} compact />
                     </td>
                     <td className="py-3 px-6 text-right font-mono text-xs tabular-nums text-[var(--ink-muted)] whitespace-nowrap">
                       {formatEditorialDate(pa.requestedServiceDate)}

@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { ArrowRight, ShieldCheck } from 'lucide-react';
+import {
+  ArrowRight,
+  Building2,
+  FileCheck2,
+  ShieldCheck,
+  Sparkles,
+  UserCog,
+  Users,
+} from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { apiClient } from '../../shared/api/apiClient';
@@ -40,6 +48,29 @@ const ROLE_SPEC: Record<UserRole, { index: string; label: string; scope: string 
 };
 
 const ROLE_ORDER: UserRole[] = ['FrontDesk', 'Doctor', 'Admin', 'Patient'];
+
+const WORKFLOW_HIGHLIGHTS = [
+  {
+    icon: Sparkles,
+    title: 'AI & Manual Intake',
+    description: 'Onboard patients with guided forms or assisted document extraction.',
+  },
+  {
+    icon: Users,
+    title: 'Demographics',
+    description: 'Keep patient records, contacts, and coverage details organized.',
+  },
+  {
+    icon: FileCheck2,
+    title: 'Pre-Authorization',
+    description: 'Track insurance approvals, pending requests, and clinical reviews.',
+  },
+  {
+    icon: UserCog,
+    title: 'Staff & Payroll',
+    description: 'Manage clinic teams, role-based access, and payroll workflows.',
+  },
+];
 
 export function AuthScreen() {
   const { login, register: registerAccount } = useAuth();
@@ -114,46 +145,53 @@ export function AuthScreen() {
     mode === 'login' ? loginForm.formState.isSubmitting : registerForm.formState.isSubmitting;
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[var(--canvas)] flex flex-col lg:flex-row">
-      <div className="lg:w-[46%] lg:h-full bg-[#123B2C] dark:bg-[#0D211A] border-b lg:border-b-0 lg:border-r border-white/10 text-[#F6F5F0] px-8 py-8 lg:px-12 lg:py-10 flex flex-col justify-between">
+    <div className="min-h-screen bg-[var(--canvas)] flex flex-col lg:flex-row">
+      <div className="lg:w-[46%] xl:w-[44%] bg-[#123B2C] dark:bg-[#0D211A] border-b lg:border-b-0 lg:border-r border-white/10 text-[#F6F5F0] px-8 py-10 lg:px-14 lg:py-12 flex flex-col justify-between gap-10">
         <div>
-          <div className="font-[var(--font-display)] text-2xl font-medium tracking-tight text-white">
-            SmarterHealth
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-md bg-white/10 border border-white/15 flex items-center justify-center">
+                <Building2 className="w-4 h-4 text-[#D9EAE2]" />
+              </div>
+              <span className="font-[var(--font-display)] text-2xl font-medium tracking-tight text-white">
+                SmarterHealth
+              </span>
+            </div>
           </div>
 
-          <div className="mt-8 max-w-md">
-            <h1 className="text-2xl lg:text-[2.15rem] leading-[1.15] font-medium tracking-tight text-white">
-              Structured clinical registration and front-desk operations.
+          <div className="mt-10 lg:mt-14 max-w-lg">
+            <h1 className="text-3xl lg:text-[2.35rem] leading-[1.15] font-medium tracking-tight text-white">
+              Smarter care operations for modern clinics.
             </h1>
-            <p className="mt-3.5 text-sm leading-relaxed text-[#C7D9D1]">
-              Register patients manually or with AI-assisted extraction, maintain complete patient
-              demographics, and manage insurance pre-authorizations under role-based access control.
+            <p className="mt-4 text-sm lg:text-[15px] leading-relaxed text-[#C7D9D1]">
+              One unified workspace for front-desk teams, clinicians, administrators, and
+              patients to handle intake, pre-authorizations, and staff operations.
             </p>
           </div>
-        </div>
 
-        <div className="mt-6 pt-5 border-t border-white/15">
-          <div className="text-xs font-mono text-[#9CB8AC]">Role Permission Matrix</div>
-          <div className="mt-3 divide-y divide-white/12">
-            {ROLE_ORDER.map((r) => (
-              <div key={r} className="py-2 first:pt-0 last:pb-0 flex items-baseline gap-4">
-                <span className="font-mono text-xs text-[#9CB8AC] shrink-0">
-                  {ROLE_SPEC[r].index}
-                </span>
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-white">{ROLE_SPEC[r].label}</div>
-                  <p className="mt-0.5 text-xs leading-snug text-[#BFD3CA]">
-                    {ROLE_SPEC[r].scope}
-                  </p>
+          <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-w-xl">
+            {WORKFLOW_HIGHLIGHTS.map(({ icon: Icon, title, description }) => (
+              <div
+                key={title}
+                className="rounded-md bg-white/[0.06] border border-white/10 p-4 backdrop-blur-sm"
+              >
+                <div className="w-8 h-8 rounded-md bg-white/10 flex items-center justify-center text-[#E2F0E9]">
+                  <Icon className="w-4 h-4" />
                 </div>
+                <div className="mt-3 text-sm font-medium text-white">{title}</div>
+                <p className="mt-1 text-xs leading-relaxed text-[#BFD3CA]">{description}</p>
               </div>
             ))}
           </div>
         </div>
+
+        <div className="pt-5 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-xs text-[#A8C4B8]">
+          <span>Role-based workspaces for Front Desk, Doctor, Admin &amp; Patient</span>
+        </div>
       </div>
 
-      <div className="flex-1 lg:h-full lg:overflow-y-auto flex flex-col items-center px-6 py-4 lg:px-12">
-        <div className="w-full max-w-[460px] my-auto">
+      <div className="flex-1 flex flex-col items-center justify-center px-6 py-8 lg:px-12 lg:py-10">
+        <div className="w-full max-w-[460px]">
           <div className="flex justify-end mb-2.5">
             <ThemeModeSwitcher compact />
           </div>

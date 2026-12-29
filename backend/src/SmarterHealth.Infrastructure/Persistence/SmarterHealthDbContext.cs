@@ -7,7 +7,7 @@ using SmarterHealth.Domain.Events;
 namespace SmarterHealth.Infrastructure.Persistence;
 
 /// <summary>
-/// Primary Entity Framework Core 8 SQL Server write-side DbContext implementing <see cref="IApplicationWriteDbContext"/>.
+/// Primary Entity Framework Core 10 SQL Server write-side DbContext implementing <see cref="IApplicationWriteDbContext"/>.
 /// Automatically converts aggregate domain events into persistent <see cref="AuditLog"/> entries on commit.
 /// </summary>
 public sealed class SmarterHealthDbContext(DbContextOptions<SmarterHealthDbContext> options)
@@ -32,19 +32,10 @@ public sealed class SmarterHealthDbContext(DbContextOptions<SmarterHealthDbConte
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     /// <inheritdoc />
-    public DbSet<HrmsDepartment> HrmsDepartments => Set<HrmsDepartment>();
+    public DbSet<CopilotConversation> CopilotConversations => Set<CopilotConversation>();
 
     /// <inheritdoc />
-    public DbSet<HrmsEmployee> HrmsEmployees => Set<HrmsEmployee>();
-
-    /// <inheritdoc />
-    public DbSet<HrmsAttendanceRecord> HrmsAttendanceRecords => Set<HrmsAttendanceRecord>();
-
-    /// <inheritdoc />
-    public DbSet<HrmsLeaveRequest> HrmsLeaveRequests => Set<HrmsLeaveRequest>();
-
-    /// <inheritdoc />
-    public DbSet<HrmsPayrollRun> HrmsPayrollRuns => Set<HrmsPayrollRun>();
+    public DbSet<CopilotMessage> CopilotMessages => Set<CopilotMessage>();
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -175,17 +166,8 @@ public sealed class SmarterHealthReadDbContext(SmarterHealthDbContext dbContext)
     public IQueryable<RefreshToken> RefreshTokens => dbContext.RefreshTokens.AsNoTracking();
 
     /// <inheritdoc />
-    public IQueryable<HrmsDepartment> HrmsDepartments => dbContext.HrmsDepartments.AsNoTracking();
+    public IQueryable<CopilotConversation> CopilotConversations => dbContext.CopilotConversations.AsNoTracking();
 
     /// <inheritdoc />
-    public IQueryable<HrmsEmployee> HrmsEmployees => dbContext.HrmsEmployees.AsNoTracking();
-
-    /// <inheritdoc />
-    public IQueryable<HrmsAttendanceRecord> HrmsAttendanceRecords => dbContext.HrmsAttendanceRecords.AsNoTracking();
-
-    /// <inheritdoc />
-    public IQueryable<HrmsLeaveRequest> HrmsLeaveRequests => dbContext.HrmsLeaveRequests.AsNoTracking();
-
-    /// <inheritdoc />
-    public IQueryable<HrmsPayrollRun> HrmsPayrollRuns => dbContext.HrmsPayrollRuns.AsNoTracking();
+    public IQueryable<CopilotMessage> CopilotMessages => dbContext.CopilotMessages.AsNoTracking();
 }

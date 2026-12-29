@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Plus, Search } from 'lucide-react';
+import { Download, Plus, Search, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { apiClient, isAbortError } from '../../shared/api/apiClient';
@@ -11,6 +11,7 @@ import {
   type PreAuthorizationRecord,
   type SortDirection,
 } from '../../shared/types/healthcare';
+import { AvatarChip } from '../../shared/ui/AvatarChip';
 import {
   AlertBanner,
   EmptyLedger,
@@ -328,8 +329,21 @@ export function PreAuthorizationPage({
                 setPage(1);
               }}
               placeholder="Search by reference, patient name, MRN, payer, ICD-10, or CPT code..."
-              className="w-full h-10 pl-10 pr-3.5 text-sm bg-[var(--surface)] border border-[var(--rule-strong)] rounded-sm text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full h-10 pl-10 pr-9 text-sm bg-[var(--surface)] border border-[var(--rule-strong)] rounded-sm text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] focus:outline-none focus:border-[var(--accent)]"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setPage(1);
+                }}
+                aria-label="Clear search"
+                className="p-1 text-[var(--ink-muted)] hover:text-[var(--ink)] absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -382,10 +396,10 @@ export function PreAuthorizationPage({
             />
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div className="overflow-auto max-h-[66vh]">
                 <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)]/70 text-[11px] font-medium text-[var(--ink-muted)]">
+                  <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)] backdrop-blur-xs">
+                    <tr className="border-b border-[var(--rule)] text-[11px] font-medium text-[var(--ink-muted)]">
                       <th className="py-3 pl-5 pr-2 w-8">
                         <input
                           type="checkbox"
@@ -461,9 +475,14 @@ export function PreAuthorizationPage({
                           )}
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-medium text-[var(--ink)]">{item.patientName}</div>
-                          <div className="font-mono text-xs tabular-nums text-[var(--ink-muted)]">
-                            {item.patientMRN}
+                          <div className="flex items-center gap-2.5">
+                            <AvatarChip name={item.patientName} size="xs" />
+                            <div>
+                              <div className="font-medium text-[var(--ink)]">{item.patientName}</div>
+                              <div className="font-mono text-xs tabular-nums text-[var(--ink-muted)]">
+                                {item.patientMRN}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="py-3 px-4 text-xs">

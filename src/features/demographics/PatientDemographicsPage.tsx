@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Search } from 'lucide-react';
+import { Download, Search, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { apiClient, isAbortError } from '../../shared/api/apiClient';
@@ -9,6 +9,7 @@ import {
   type PatientSortField,
   type SortDirection,
 } from '../../shared/types/healthcare';
+import { AvatarChip } from '../../shared/ui/AvatarChip';
 import {
   AlertBanner,
   EmptyLedger,
@@ -260,8 +261,21 @@ export function PatientDemographicsPage({
                 setPage(1);
               }}
               placeholder="Search by MRN, patient name, phone, email, or insurer..."
-              className="w-full h-10 pl-10 pr-3.5 text-sm bg-[var(--surface)] border border-[var(--rule-strong)] rounded-sm text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] focus:outline-none focus:border-[var(--accent)]"
+              className="w-full h-10 pl-10 pr-9 text-sm bg-[var(--surface)] border border-[var(--rule-strong)] rounded-sm text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] focus:outline-none focus:border-[var(--accent)]"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setPage(1);
+                }}
+                aria-label="Clear search"
+                className="p-1 text-[var(--ink-muted)] hover:text-[var(--ink)] absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <select
@@ -331,10 +345,10 @@ export function PatientDemographicsPage({
             />
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div className="overflow-auto max-h-[66vh]">
                 <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)]/70 text-[11px] font-medium text-[var(--ink-muted)]">
+                  <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)] backdrop-blur-xs">
+                    <tr className="border-b border-[var(--rule)] text-[11px] font-medium text-[var(--ink-muted)]">
                       <th className="py-3 pl-5 pr-2 w-8">
                         <input
                           type="checkbox"
@@ -405,12 +419,17 @@ export function PatientDemographicsPage({
                           {p.mrn}
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-medium text-[var(--ink)]">
-                            {p.firstName} {p.middleName ? `${p.middleName} ` : ''}
-                            {p.lastName}
-                          </div>
-                          <div className="text-xs text-[var(--ink-muted)]">
-                            {p.gender} · {p.registrationSource === 'AI' ? 'AI Registration' : 'Manual'}
+                          <div className="flex items-center gap-2.5">
+                            <AvatarChip name={`${p.firstName} ${p.lastName}`} size="xs" />
+                            <div>
+                              <div className="font-medium text-[var(--ink)]">
+                                {p.firstName} {p.middleName ? `${p.middleName} ` : ''}
+                                {p.lastName}
+                              </div>
+                              <div className="text-xs text-[var(--ink-muted)]">
+                                {p.gender} · {p.registrationSource === 'AI' ? 'AI Registration' : 'Manual'}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="py-3 px-4 font-mono text-xs tabular-nums whitespace-nowrap">

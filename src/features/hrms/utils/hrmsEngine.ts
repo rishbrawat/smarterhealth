@@ -5,7 +5,7 @@ import type {
   HrmsEmployee,
   SalaryConfig,
 } from '../types/hrms.types';
-import { dateKey, dayOfWeek, daysInMonth } from './hrmsFormatters';
+import { dateKey, dayOfWeek, daysInMonth, roundMoney } from './hrmsFormatters';
 
 export type AttendanceOverrides = Record<string, AttendanceEntry>;
 
@@ -77,7 +77,14 @@ export function getAttendanceRecord(
   if (dayOfWeek(dateStr) === 0) return { st: 'WO' };
   if (dateStr > getTodayDateKey()) return { st: 'F' };
 
-  return { st: 'A', inT: null, out: null, hrs: 0, late: false };
+  return {
+    st: 'P',
+    inT: employee.shift === 'Night' ? 20 : 9,
+    out: employee.shift === 'Night' ? 5 : 18,
+    hrs: 9,
+    late: false,
+    manual: false,
+  };
 }
 
 export function getMonthlyAttendanceSummary(
@@ -121,12 +128,13 @@ export function getMonthlyAttendanceSummary(
 
 function calculateAnnualTax(taxableIncome: number, cessPercent: number): number {
   const slabs: Array<[number, number]> = [
-    [300000, 0],
-    [700000, 0.05],
-    [1000000, 0.1],
-    [1200000, 0.15],
-    [1500000, 0.2],
-    [Infinity, 0.3],
+    [11925, 0.1],
+    [48475, 0.12],
+    [103350, 0.22],
+    [197300, 0.24],
+    [250525, 0.32],
+    [626350, 0.35],
+    [Infinity, 0.37],
   ];
 
   let tax = 0;
@@ -149,19 +157,20 @@ export function calculateMonthlyPayroll(
   customComponents: CustomSalaryComponent[]
 ): PayrollBreakdown {
   const attendance = getMonthlyAttendanceSummary(employee, month, overrides, config.otAfter);
-  const factor = attendance.paid / attendance.days;
-  const specialPct = 100 - config.basic - config.hra;
+  const factor = attendance.days > 0 ? attendance.paid / attendance.days : 0;
+  const specialPct = Math.max(0, 100 - config.basic - config.hra);
 
-  const basic = ((employee.gross * config.basic) / 100) * factor;
-  const hra = ((employee.gross * config.hra) / 100) * factor;
-  const special = ((employee.gross * specialPct) / 100) * factor;
-  const overtime = attendance.ot * (employee.gross / attendance.days / 8) * config.otMult;
-  const nightAllowance = attendance.nights * config.night;
+  const basic = roundMoney(((employee.gross * config.basic) / 100) * factor);
+  const hra = roundMoney(((employee.gross * config.hra) / 100) * factor);
+  const special = roundMoney(((employee.gross * specialPct) / 100) * factor);
+  const hourlyRate = attendance.days > 0 ? employee.gross / attendance.days / 8 : 0;
+  const overtime = roundMoney(attendance.ot * hourlyRate * config.otMult);
+  const nightAllowance = roundMoney(attendance.nights * config.night);
 
   const mappedCustom = customComponents.map((c) => ({
     name: c.name,
     type: c.type,
-    amount: c.mode === 'pct' ? ((employee.gross * c.val) / 100) * factor : c.val,
+    amount: roundMoney(c.mode === 'pct' ? ((employee.gross * c.val) / 100) * factor : c.val),
   }));
 
   const extraEarnings = mappedCustom
@@ -171,23 +180,27 @@ export function calculateMonthlyPayroll(
     .filter((c) => c.type === 'D')
     .map(({ name, amount }) => ({ name, amount }));
 
-  const extraEarnSum = extraEarnings.reduce((sum, x) => sum + x.amount, 0);
-  const extraDedSum = extraDeductions.reduce((sum, x) => sum + x.amount, 0);
+  const extraEarnSum = roundMoney(extraEarnings.reduce((sum, x) => sum + x.amount, 0));
+  const extraDedSum = roundMoney(extraDeductions.reduce((sum, x) => sum + x.amount, 0));
 
-  const grossEarnings = basic + hra + special + overtime + nightAllowance + extraEarnSum;
-  const pf = config.pfOn ? Math.min((basic * config.pf) / 100, config.pfCap) : 0;
+  const grossEarnings = roundMoney(basic + hra + special + overtime + nightAllowance + extraEarnSum);
+  const pf = config.pfOn ? roundMoney(Math.min((basic * config.pf) / 100, config.pfCap)) : 0;
   const esi =
-    config.esiOn && employee.gross <= config.esiLimit ? (grossEarnings * config.esi) / 100 : 0;
-  const pt = config.ptOn && grossEarnings > config.ptMin ? config.pt : 0;
+    config.esiOn && employee.gross <= config.esiLimit
+      ? roundMoney((grossEarnings * config.esi) / 100)
+      : 0;
+  const pt = config.ptOn && grossEarnings > config.ptMin ? roundMoney(config.pt) : 0;
   const tds = config.tdsOn
-    ? Math.max(
-        0,
-        calculateAnnualTax(Math.max(0, (grossEarnings - pf - pt) * 12 - config.std), config.cess) /
-          12
+    ? roundMoney(
+        Math.max(
+          0,
+          calculateAnnualTax(Math.max(0, (basic + hra + special - pf - pt) * 12 - config.std), config.cess) /
+            12
+        )
       )
     : 0;
 
-  const totalDeductions = pf + esi + pt + tds + extraDedSum;
+  const totalDeductions = roundMoney(pf + esi + pt + tds + extraDedSum);
   return {
     employee,
     attendance,
@@ -204,7 +217,7 @@ export function calculateMonthlyPayroll(
     pt,
     tds,
     totalDeductions,
-    netPay: grossEarnings - totalDeductions,
-    lopAmount: employee.gross - (basic + hra + special),
+    netPay: roundMoney(grossEarnings - totalDeductions),
+    lopAmount: Math.max(0, roundMoney(employee.gross - (basic + hra + special))),
   };
 }

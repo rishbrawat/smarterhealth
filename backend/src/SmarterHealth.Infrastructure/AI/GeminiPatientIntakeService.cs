@@ -18,11 +18,14 @@ public sealed class GeminiPatientIntakeService(
         PropertyNameCaseInsensitive = true
     };
 
+    private static int _keyCursor;
+
     private static readonly string[] DefaultFallbackModels =
     [
         "gemini-3.5-flash-lite",
-        "gemini-3.8-flash",
-        "gemini-2.5-flash"
+        "gemini-3.1-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-3.8-flash"
     ];
 
     private static readonly TimeSpan PerAttemptTimeout = TimeSpan.FromSeconds(12);
@@ -41,10 +44,10 @@ public sealed class GeminiPatientIntakeService(
         string? documentMimeType,
         CancellationToken ct = default)
     {
-        var apiKey = configuration["Gemini:ApiKey"] ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-        if (string.IsNullOrWhiteSpace(apiKey))
+        var apiKeys = GetApiKeys();
+        if (apiKeys.Count == 0)
         {
-            throw new InvalidOperationException("Gemini:ApiKey is not configured on the server.");
+            throw new InvalidOperationException("Gemini:ApiKey / Gemini:ApiKeys is not configured on the server.");
         }
 
         var parts = new List<object>();
@@ -89,56 +92,90 @@ public sealed class GeminiPatientIntakeService(
 
         var client = httpClientFactory.CreateClient("GeminiClient");
         var models = GetModelChain();
+        var startIndex = Math.Abs(Interlocked.Increment(ref _keyCursor));
         string? lastError = null;
 
         foreach (var candidateModel in models)
         {
             var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{candidateModel}:generateContent";
-            using var requestMessage = new HttpRequestMessage(HttpMethod.Post, endpoint);
-            requestMessage.Headers.Add("x-goog-api-key", apiKey);
-            requestMessage.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
-            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            attemptCts.CancelAfter(PerAttemptTimeout);
-
-            try
+            for (var k = 0; k < apiKeys.Count; k++)
             {
-                using var response = await client.SendAsync(requestMessage, attemptCts.Token);
-                var body = await response.Content.ReadAsStringAsync(attemptCts.Token);
+                var apiKey = apiKeys[(startIndex + k) % apiKeys.Count];
+                using var requestMessage = new HttpRequestMessage(HttpMethod.Post, endpoint);
+                requestMessage.Headers.Add("x-goog-api-key", apiKey);
+                requestMessage.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attemptCts.CancelAfter(PerAttemptTimeout);
 
-                if (!response.IsSuccessStatusCode)
+                try
                 {
-                    var statusCode = (int)response.StatusCode;
-                    var detail = ExtractApiError(body);
-                    lastError = $"Model '{candidateModel}' failed with HTTP {statusCode}{(string.IsNullOrWhiteSpace(detail) ? "." : $": {detail}")}";
+                    using var response = await client.SendAsync(requestMessage, attemptCts.Token);
+                    var body = await response.Content.ReadAsStringAsync(attemptCts.Token);
 
-                    if (IsFallbackStatus(statusCode))
+                    if (!response.IsSuccessStatusCode)
                     {
-                        continue;
+                        var statusCode = (int)response.StatusCode;
+                        var detail = ExtractApiError(body);
+                        lastError = $"Model '{candidateModel}' failed with HTTP {statusCode}{(string.IsNullOrWhiteSpace(detail) ? "." : $": {detail}")}";
+
+                        if (statusCode is 401 or 403 or 408 or 429 or 500 or 502 or 503 or 504)
+                        {
+                            continue;
+                        }
+
+                        if (statusCode == 404)
+                        {
+                            break;
+                        }
+
+                        throw new InvalidOperationException(lastError);
                     }
 
-                    throw new InvalidOperationException(lastError);
-                }
+                    var text = ExtractCandidateText(body);
+                    if (string.IsNullOrWhiteSpace(text))
+                    {
+                        lastError = $"Model '{candidateModel}' returned an empty extraction payload.";
+                        break;
+                    }
 
-                var text = ExtractCandidateText(body);
-                if (string.IsNullOrWhiteSpace(text))
+                    return DeserializeExtraction(text);
+                }
+                catch (HttpRequestException ex)
                 {
-                    lastError = $"Model '{candidateModel}' returned an empty extraction payload.";
-                    continue;
+                    lastError = $"Model '{candidateModel}' network error: {ex.Message}";
                 }
-
-                return DeserializeExtraction(text);
-            }
-            catch (HttpRequestException ex)
-            {
-                lastError = $"Model '{candidateModel}' network error: {ex.Message}";
-            }
-            catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-            {
-                lastError = $"Model '{candidateModel}' timed out.";
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    lastError = $"Model '{candidateModel}' timed out.";
+                }
             }
         }
 
         throw new InvalidOperationException(lastError ?? "All Gemini fallback models failed.");
+    }
+
+    private IReadOnlyList<string> GetApiKeys()
+    {
+        var keys = new List<string>();
+        var configuredList = configuration.GetSection("Gemini:ApiKeys").Get<string[]>();
+        if (configuredList is { Length: > 0 })
+        {
+            foreach (var key in configuredList)
+            {
+                if (!string.IsNullOrWhiteSpace(key) && !keys.Contains(key.Trim(), StringComparer.Ordinal))
+                {
+                    keys.Add(key.Trim());
+                }
+            }
+        }
+
+        var single = configuration["Gemini:ApiKey"] ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY");
+        if (!string.IsNullOrWhiteSpace(single) && !keys.Contains(single.Trim(), StringComparer.Ordinal))
+        {
+            keys.Add(single.Trim());
+        }
+
+        return keys;
     }
 
     private IReadOnlyList<string> GetModelChain()
@@ -162,9 +199,6 @@ public sealed class GeminiPatientIntakeService(
 
         return chain;
     }
-
-    private static bool IsFallbackStatus(int statusCode) =>
-        statusCode is 404 or 408 or 429 or 500 or 502 or 503 or 504;
 
     private static object BuildResponseSchema()
     {

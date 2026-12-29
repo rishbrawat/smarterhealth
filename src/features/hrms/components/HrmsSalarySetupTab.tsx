@@ -154,7 +154,7 @@ export function HrmsSalarySetupTab({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {renderNumberField('otAfter', 'OT starts after', 'h / day', 0.5)}
               {renderNumberField('otMult', 'OT rate', '× hourly', 0.25)}
-              {renderNumberField('night', 'Night allowance', '₹ / night')}
+              {renderNumberField('night', 'Night differential', '$ / night')}
             </div>
           </div>
         </div>
@@ -164,29 +164,29 @@ export function HrmsSalarySetupTab({
           {renderToggle('pfOn', 'Provident fund (PF)')}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {renderNumberField('pf', 'PF rate (of basic)', '%')}
-            {renderNumberField('pfCap', 'PF cap', '₹ / month')}
+            {renderNumberField('pfCap', 'Social Security cap', '$ / month')}
           </div>
 
           <div className="mt-4 border-t border-dashed border-[var(--rule)] pt-4">
             {renderToggle('esiOn', 'ESI')}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {renderNumberField('esi', 'ESI rate', '%', 0.05)}
-              {renderNumberField('esiLimit', 'Applies if gross ≤', '₹')}
+              {renderNumberField('esiLimit', 'Medicare applies if gross ≤', '$')}
             </div>
           </div>
 
           <div className="mt-4 border-t border-dashed border-[var(--rule)] pt-4">
             {renderToggle('ptOn', 'Professional tax')}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {renderNumberField('pt', 'PT amount', '₹ / month')}
-              {renderNumberField('ptMin', 'Applies if earnings >', '₹')}
+              {renderNumberField('pt', 'State / Benefit deduction', '$ / month')}
+              {renderNumberField('ptMin', 'Applies if earnings >', '$')}
             </div>
           </div>
 
           <div className="mt-4 border-t border-dashed border-[var(--rule)] pt-4">
             {renderToggle('tdsOn', 'Income tax (TDS)')}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {renderNumberField('std', 'Standard deduction', '₹ / year')}
+              {renderNumberField('std', 'Standard deduction', '$ / year')}
               {renderNumberField('cess', 'Cess', '%')}
             </div>
           </div>
@@ -283,7 +283,7 @@ export function HrmsSalarySetupTab({
               onChange={(e) => setCompMode(e.target.value as 'fix' | 'pct')}
               className="w-full rounded-md border border-[var(--rule)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--ink)]"
             >
-              <option value="fix">Fixed ₹ / month</option>
+              <option value="fix">Fixed $ / month</option>
               <option value="pct">% of gross</option>
             </select>
           </label>

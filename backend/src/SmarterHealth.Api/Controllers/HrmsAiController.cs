@@ -1,7 +1,8 @@
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SmarterHealth.Api.Common;
 using SmarterHealth.Domain.Enums;
 
@@ -14,8 +15,14 @@ namespace SmarterHealth.Api.Controllers;
 [Authorize(Roles = UserRoles.Admin)]
 public sealed class HrmsAiController(
     IHttpClientFactory httpClientFactory,
-    IConfiguration configuration) : ApiControllerBase
+    IConfiguration configuration,
+    ILogger<HrmsAiController> logger) : ApiControllerBase
 {
+    private const int MaxPromptLength = 4000;
+    private const int MaxContextSummaryLength = 20000;
+    private const int MaxRawTextLength = 20000;
+    private static readonly TimeSpan PerAttemptTimeout = TimeSpan.FromSeconds(12);
+
     /// <summary>Request payload for HRMS AI Q&amp;A.</summary>
     public sealed record HrmsAiRequest(string Prompt, string Month, string? ContextSummary);
     /// <summary>Response payload from HRMS AI Q&amp;A.</summary>
@@ -27,9 +34,96 @@ public sealed class HrmsAiController(
     /// <summary>Response payload containing extracted employee drafts.</summary>
     public sealed record ParseStaffTextResponse(IReadOnlyList<ParsedStaffDraft> Employees, bool UsedGemini);
 
-    /// <summary>Answers HR questions using Gemini with local summary fallback.</summary>
+    private static readonly string[] FallbackModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
 
+    private IReadOnlyList<string> GetModelCandidates()
+    {
+        var models = new List<string>();
+        var configured = configuration["Gemini:Model"];
+        if (!string.IsNullOrWhiteSpace(configured))
+        {
+            models.Add(configured.Trim());
+        }
+
+        foreach (var fallback in FallbackModels)
+        {
+            if (!models.Contains(fallback, StringComparer.OrdinalIgnoreCase))
+            {
+                models.Add(fallback);
+            }
+        }
+
+        return models;
+    }
+
+    private async Task<(string? Text, int? LastStatusCode, bool HadException)> PostGenerateContentAsync(
+        string apiKey,
+        object payload,
+        CancellationToken ct)
+    {
+        var client = httpClientFactory.CreateClient("GeminiClient");
+        var payloadJson = JsonSerializer.Serialize(payload);
+        int? lastStatusCode = null;
+        var hadException = false;
+
+        foreach (var model in GetModelCandidates())
+        {
+            var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
+            using var requestMessage = new HttpRequestMessage(HttpMethod.Post, url);
+            requestMessage.Headers.Add("x-goog-api-key", apiKey);
+            requestMessage.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attemptCts.CancelAfter(PerAttemptTimeout);
+
+            try
+            {
+                using var response = await client.SendAsync(requestMessage, attemptCts.Token);
+                if (!response.IsSuccessStatusCode)
+                {
+                    lastStatusCode = (int)response.StatusCode;
+                    logger.LogWarning("HRMS AI Gemini model {Model} returned HTTP {StatusCode}.", model, lastStatusCode);
+                    if (lastStatusCode is 404 or 408 or 429 or 500 or 502 or 503 or 504)
+                    {
+                        continue;
+                    }
+
+                    return (null, lastStatusCode, false);
+                }
+
+                using var doc = await JsonDocument.ParseAsync(
+                    await response.Content.ReadAsStreamAsync(attemptCts.Token),
+                    cancellationToken: attemptCts.Token);
+                var text = doc.RootElement
+                    .GetProperty("candidates")[0]
+                    .GetProperty("content")
+                    .GetProperty("parts")[0]
+                    .GetProperty("text")
+                    .GetString();
+
+                return (text, (int)response.StatusCode, false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                hadException = true;
+                logger.LogWarning("HRMS AI Gemini model {Model} timed out after {TimeoutSeconds}s.", model, PerAttemptTimeout.TotalSeconds);
+            }
+            catch (Exception ex)
+            {
+                hadException = true;
+                logger.LogWarning(ex, "HRMS AI Gemini model {Model} request failed.", model);
+            }
+        }
+
+        return (null, lastStatusCode, hadException);
+    }
+
+    /// <summary>Answers HR questions using Gemini with local summary fallback.</summary>
     [HttpPost("ask")]
+    [EnableRateLimiting("ai-extract")]
     public async Task<ActionResult<HrmsAiResponse>> Ask(
         [FromBody] HrmsAiRequest request,
         CancellationToken ct)
@@ -39,6 +133,16 @@ public sealed class HrmsAiController(
             return BadRequest(new { error = "Prompt is required." });
         }
 
+        if (request.Prompt.Length > MaxPromptLength)
+        {
+            return BadRequest(new { error = $"Prompt must not exceed {MaxPromptLength} characters." });
+        }
+
+        if (request.ContextSummary is { Length: > MaxContextSummaryLength })
+        {
+            return BadRequest(new { error = $"ContextSummary must not exceed {MaxContextSummaryLength} characters." });
+        }
+
         var apiKey = configuration["Gemini:ApiKey"];
         if (string.IsNullOrWhiteSpace(apiKey))
         {
@@ -46,10 +150,6 @@ public sealed class HrmsAiController(
                 $"HRMS AI (local mode for {request.Month}): {request.ContextSummary ?? "No summary provided."}\n\nTip: Configure Gemini:ApiKey in appsettings to enable full generative reasoning.",
                 false));
         }
-
-        var model = configuration["Gemini:Model"] ?? "gemini-2.5-flash";
-        var client = httpClientFactory.CreateClient();
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={apiKey}";
 
         var systemInstruction =
             "You are the Smart Hospital HRMS AI Agent. Be concise, actionable, and data-driven. " +
@@ -70,36 +170,35 @@ public sealed class HrmsAiController(
             }
         };
 
-        try
+        var (text, lastStatusCode, hadException) = await PostGenerateContentAsync(apiKey, payload, ct);
+        if (text is not null)
         {
-            using var response = await client.PostAsJsonAsync(url, payload, ct);
-            if (!response.IsSuccessStatusCode)
-            {
-                return Ok(new HrmsAiResponse(
-                    $"Gemini returned {(int)response.StatusCode}. Local summary:\n{request.ContextSummary}",
-                    false));
-            }
-
-            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-            var text = doc.RootElement
-                .GetProperty("candidates")[0]
-                .GetProperty("content")
-                .GetProperty("parts")[0]
-                .GetProperty("text")
-                .GetString();
-
-            return Ok(new HrmsAiResponse(text ?? "No response generated.", true));
+            return Ok(new HrmsAiResponse(text, true));
         }
-        catch
+
+        if (lastStatusCode is not null)
         {
+            logger.LogWarning("HRMS AI Ask falling back to local summary after Gemini HTTP {StatusCode}.", lastStatusCode);
             return Ok(new HrmsAiResponse(
-                $"Unable to reach Gemini right now. Local summary:\n{request.ContextSummary}",
+                $"HRMS AI (local fallback for {request.Month} — Gemini returned HTTP {lastStatusCode}). Local summary:\n{request.ContextSummary ?? "No summary provided."}",
                 false));
         }
+
+        if (hadException)
+        {
+            logger.LogWarning("HRMS AI Ask falling back to local summary because Gemini was unreachable.");
+            return Ok(new HrmsAiResponse(
+                $"HRMS AI (local fallback for {request.Month} — Gemini unavailable right now). Local summary:\n{request.ContextSummary ?? "No summary provided."}",
+                false));
+        }
+
+        logger.LogWarning("HRMS AI Ask falling back to local summary because Gemini returned no text.");
+        return Ok(new HrmsAiResponse("No response generated.", false));
     }
 
     /// <summary>Extracts structured employee records from unstructured text using Gemini.</summary>
     [HttpPost("parse-staff")]
+    [EnableRateLimiting("ai-extract")]
     public async Task<ActionResult<ParseStaffTextResponse>> ParseStaffText(
         [FromBody] ParseStaffTextRequest request,
         CancellationToken ct)
@@ -109,21 +208,22 @@ public sealed class HrmsAiController(
             return BadRequest(new { error = "RawText is required." });
         }
 
+        if (request.RawText.Length > MaxRawTextLength)
+        {
+            return BadRequest(new { error = $"RawText must not exceed {MaxRawTextLength} characters." });
+        }
+
         var apiKey = configuration["Gemini:ApiKey"];
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             return Ok(new ParseStaffTextResponse(Array.Empty<ParsedStaffDraft>(), false));
         }
 
-        var model = configuration["Gemini:Model"] ?? "gemini-2.5-flash";
-        var client = httpClientFactory.CreateClient();
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={apiKey}";
-
         var prompt =
             "Extract all hospital staff/employees from the text below and return ONLY a valid JSON array " +
             "of objects with keys: name (string), dept (one of Medical, Nursing, Pharmacy, Laboratory, Radiology, Admin, Support), " +
-            "role (string), shift (Day or Night), gross (number, monthly salary in INR). " +
-            "If shift is missing use Day. If salary is missing use 35000. Do not include markdown fences.\n\n" +
+            "role (string), shift (Day or Night), gross (number, monthly salary in USD). " +
+            "If shift is missing use Day. If salary is missing use 6500. Do not include markdown fences.\n\n" +
             request.RawText;
 
         var payload = new
@@ -140,21 +240,13 @@ public sealed class HrmsAiController(
 
         try
         {
-            using var response = await client.PostAsJsonAsync(url, payload, ct);
-            if (!response.IsSuccessStatusCode)
+            var (rawText, _, _) = await PostGenerateContentAsync(apiKey, payload, ct);
+            if (rawText is null)
             {
                 return Ok(new ParseStaffTextResponse(Array.Empty<ParsedStaffDraft>(), false));
             }
 
-            using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-            var text = doc.RootElement
-                .GetProperty("candidates")[0]
-                .GetProperty("content")
-                .GetProperty("parts")[0]
-                .GetProperty("text")
-                .GetString() ?? "[]";
-
-            text = text.Trim();
+            var text = rawText.Trim();
             if (text.StartsWith("```"))
             {
                 var firstNewLine = text.IndexOf('\n');
@@ -171,8 +263,9 @@ public sealed class HrmsAiController(
 
             return Ok(new ParseStaffTextResponse(parsed, true));
         }
-        catch
+        catch (Exception ex)
         {
+            logger.LogWarning(ex, "HRMS AI ParseStaffText failed to parse Gemini response.");
             return Ok(new ParseStaffTextResponse(Array.Empty<ParsedStaffDraft>(), false));
         }
     }

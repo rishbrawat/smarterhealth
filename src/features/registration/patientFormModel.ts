@@ -15,7 +15,7 @@ export function createEmptyPatientForm(
     middleName: '',
     lastName: '',
     dateOfBirth: '',
-    gender: 'Female',
+    gender: '' as PatientGender,
     maritalStatus: '',
     preferredLanguage: 'English',
     bloodGroup: '',

@@ -20,4 +20,11 @@ public sealed class DashboardController(ISender sender) : ApiControllerBase
     [ProducesResponseType(typeof(FrontDeskDashboardDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<FrontDeskDashboardDto>> GetFrontDeskDashboard(CancellationToken ct) =>
         Ok(await sender.Send(new GetFrontDeskDashboardQuery(), ct));
+
+    /// <summary>Retrieves KPI counters and the top 6 pending pre-authorizations for the Doctor dashboard.</summary>
+    [HttpGet("doctor")]
+    [Authorize(Roles = $"{UserRoles.Doctor},{UserRoles.Admin}")]
+    [ProducesResponseType(typeof(DoctorDashboardDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<DoctorDashboardDto>> GetDoctorDashboard(CancellationToken ct) =>
+        Ok(await sender.Send(new GetDoctorDashboardQuery(), ct));
 }

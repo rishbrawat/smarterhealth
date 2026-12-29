@@ -10,6 +10,7 @@ export function AppToaster() {
       position="bottom-right"
       richColors
       closeButton
+      visibleToasts={4}
       toastOptions={{
         style: {
           fontFamily: 'var(--font-sans)',

@@ -17,6 +17,7 @@ import { AuthProvider, useAuth } from '../features/auth/AuthContext';
 import { AuthScreen } from '../features/auth/AuthScreen';
 import { AppShell } from '../features/layout/AppShell';
 import { CommandPalette } from '../features/layout/CommandPalette';
+import { GlobalAiCopilot } from '../features/ai/components/GlobalAiCopilot';
 import {
   defaultRouteForRole,
   pathToSection,
@@ -62,6 +63,9 @@ const DoctorOverviewPage = lazy(() =>
 );
 const PatientPortalPage = lazy(() =>
   import('../features/roles/PatientPortalPage').then((m) => ({ default: m.PatientPortalPage }))
+);
+const ScopilotPage = lazy(() =>
+  import('../features/ai/pages/ScopilotPage').then((m) => ({ default: m.ScopilotPage }))
 );
 
 function WorkspaceRouteSkeleton() {
@@ -125,6 +129,7 @@ function WorkspaceLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [aiCopilotOpen, setAiCopilotOpen] = useState(false);
 
   const sidebarToggleRef = useRef<(() => void) | null>(null);
   const registerSidebarToggle = useCallback((toggleFn: () => void) => {
@@ -138,6 +143,9 @@ function WorkspaceLayout() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setAiCopilotOpen((prev) => !prev);
       }
     }
 
@@ -209,6 +217,7 @@ function WorkspaceLayout() {
         onSelectSection={navigateToSection}
         onLogout={logout}
         onOpenCommandPalette={() => setPaletteOpen(true)}
+        onOpenAiCopilot={() => setAiCopilotOpen(true)}
         registerSidebarToggle={registerSidebarToggle}
         primaryAction={primaryAction}
       >
@@ -228,6 +237,15 @@ function WorkspaceLayout() {
         onInspectPreAuth={inspectPreAuthFromPalette}
         onToggleDesktopSidebar={() => sidebarToggleRef.current?.()}
       />
+
+            {activeSection !== 'scopilot' && (
+              <GlobalAiCopilot
+                open={aiCopilotOpen}
+                onClose={() => setAiCopilotOpen(false)}
+                user={user}
+                activeSection={activeSection}
+              />
+            )}
     </>
   );
 }
@@ -337,6 +355,10 @@ function AppRoutes() {
 
         <Route element={<RequireRole allowed={['Patient']} />}>
           <Route path="/patient-portal" element={<PatientPortalPage />} />
+        </Route>
+
+        <Route element={<RequireRole allowed={['FrontDesk', 'Admin', 'Doctor', 'Patient']} />}>
+          <Route path="/scopilot" element={<ScopilotPage />} />
         </Route>
       </Route>
 

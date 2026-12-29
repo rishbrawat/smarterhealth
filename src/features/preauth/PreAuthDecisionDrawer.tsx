@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { Printer } from 'lucide-react';
+import { Printer, Sparkles } from 'lucide-react';
 import { useForm } from 'react-hook-form';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { apiClient } from '../../shared/api/apiClient';
 import {
   PREAUTH_STATUS_OPTIONS,
   type PreAuthorizationRecord,
 } from '../../shared/types/healthcare';
+import { CopyButton } from '../../shared/ui/CopyButton';
 import {
   AlertBanner,
   DrawerPanel,
@@ -38,6 +40,7 @@ export function PreAuthDecisionDrawer({
   onClose,
   onUpdated,
 }: PreAuthDecisionDrawerProps) {
+  const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
@@ -94,6 +97,10 @@ export function PreAuthDecisionDrawer({
         })}`
       : '—';
 
+  const scopilotPrompt = record
+    ? `Review pre-authorization ${record.referenceNumber} for ${record.patientName} (MRN ${record.patientMRN}, ${record.insuranceProvider}, status: ${record.status}, CPT ${record.procedureCode}, ICD-10 ${record.diagnosisCode}) and suggest next steps.`
+    : '';
+
   return (
     <>
       <DrawerPanel
@@ -104,14 +111,24 @@ export function PreAuthDecisionDrawer({
         widthClass="max-w-2xl"
         headerActions={
           record ? (
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] bg-[var(--surface)] border border-[var(--rule-strong)] hover:bg-[var(--surface-hover)] rounded-sm transition-colors whitespace-nowrap"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print Summary</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => navigate(`/scopilot?prompt=${encodeURIComponent(scopilotPrompt)}`)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--surface-hover)] bg-[var(--surface)] border border-[var(--rule-strong)] rounded-sm transition-colors whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Ask Scopilot</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] bg-[var(--surface)] border border-[var(--rule-strong)] hover:bg-[var(--surface-hover)] rounded-sm transition-colors whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Summary</span>
+              </button>
+            </>
           ) : undefined
         }
       >
@@ -161,6 +178,13 @@ export function PreAuthDecisionDrawer({
             {/* Structured Payer & Coding Details */}
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 text-sm">
               <div>
+                <dt className="text-xs text-[var(--ink-muted)]">Reference Number</dt>
+                <dd className="mt-0.5 inline-flex items-center gap-1.5 font-mono text-xs tabular-nums text-[var(--ink)]">
+                  <span>{record.referenceNumber}</span>
+                  <CopyButton value={record.referenceNumber} label="reference number" />
+                </dd>
+              </div>
+              <div>
                 <dt className="text-xs text-[var(--ink-muted)]">Insurance Payer</dt>
                 <dd className="mt-0.5 font-medium text-[var(--ink)]">
                   {record.insuranceProvider}
@@ -168,9 +192,14 @@ export function PreAuthDecisionDrawer({
               </div>
               <div>
                 <dt className="text-xs text-[var(--ink-muted)]">Policy / Group</dt>
-                <dd className="mt-0.5 font-mono text-xs tabular-nums text-[var(--ink)]">
-                  {record.policyNumber}
-                  {record.groupNumber ? ` · Grp ${record.groupNumber}` : ''}
+                <dd className="mt-0.5 inline-flex items-center gap-1.5 font-mono text-xs tabular-nums text-[var(--ink)]">
+                  <span>
+                    {record.policyNumber}
+                    {record.groupNumber ? ` · Grp ${record.groupNumber}` : ''}
+                  </span>
+                  {record.policyNumber && (
+                    <CopyButton value={record.policyNumber} label="policy number" />
+                  )}
                 </dd>
               </div>
               <div>
@@ -208,8 +237,12 @@ export function PreAuthDecisionDrawer({
               {record.payerAuthorizationCode && (
                 <div>
                   <dt className="text-xs text-[var(--ink-muted)]">Payer Authorization Code</dt>
-                  <dd className="mt-0.5 font-mono text-sm font-medium text-[var(--accent)]">
-                    {record.payerAuthorizationCode}
+                  <dd className="mt-0.5 inline-flex items-center gap-1.5 font-mono text-sm font-medium text-[var(--accent)]">
+                    <span>{record.payerAuthorizationCode}</span>
+                    <CopyButton
+                      value={record.payerAuthorizationCode}
+                      label="authorization code"
+                    />
                   </dd>
                 </div>
               )}

@@ -1,9 +1,23 @@
 import type {
+  CopilotCapabilities,
+  CopilotConversationDetail,
+  CopilotConversationSummary,
+  CopilotResponse,
+} from '../../features/ai/types';
+import type {
   AiExtractedPatient,
   AuthResponse,
   AuthUser,
   CreatePreAuthPayload,
+  DoctorDashboardData,
   FrontDeskDashboardData,
+  HrmsAttendanceApiRecord,
+  HrmsAttendanceUpsertPayload,
+  HrmsEmployeeApiRecord,
+  HrmsEmployeePayload,
+  HrmsLeaveApiRecord,
+  HrmsLeaveCreatePayload,
+  HrmsPayrollStatusValue,
   PagedResult,
   PatientRecord,
   PatientSortField,
@@ -178,6 +192,9 @@ export const apiClient = {
   getFrontDeskDashboard: (signal?: AbortSignal) =>
     httpRequest<FrontDeskDashboardData>('/api/dashboard/front-desk', { signal }),
 
+  getDoctorDashboard: (signal?: AbortSignal) =>
+    httpRequest<DoctorDashboardData>('/api/dashboard/doctor', { signal }),
+
   getPatients: (
     params?: {
       search?: string;
@@ -263,18 +280,7 @@ export const apiClient = {
   getAdminUsers: (signal?: AbortSignal) => httpRequest<AuthUser[]>('/api/admin/users', { signal }),
 
   getHrmsEmployees: (signal?: AbortSignal) =>
-    httpRequest<
-      Array<{
-        employeeId: number;
-        employeeCode: string;
-        name: string;
-        dept: string;
-        role: string;
-        shift: 'Day' | 'Night';
-        gross: number;
-        userId: string | null;
-      }>
-    >('/api/hrms/employees', { signal }),
+    httpRequest<HrmsEmployeeApiRecord[]>('/api/hrms/employees', { signal }),
 
   askHrmsAi: (payload: { prompt: string; month: string; contextSummary?: string }) =>
     httpRequest<{ reply: string; usedGemini: boolean }>('/api/hrms/ai/ask', {
@@ -284,92 +290,131 @@ export const apiClient = {
 
   parseHrmsStaffText: (rawText: string) =>
     httpRequest<{
-      employees: Array<{
-        name: string;
-        dept: string;
-        role: string;
-        shift: 'Day' | 'Night';
-        gross: number;
-      }>;
+      employees: HrmsEmployeePayload[];
       usedGemini: boolean;
     }>('/api/hrms/ai/parse-staff', {
       method: 'POST',
       body: JSON.stringify({ rawText }),
     }),
 
-  bulkCreateHrmsEmployees: (
-    payload: Array<{
-      name: string;
-      dept: string;
-      role: string;
-      shift: 'Day' | 'Night';
-      gross: number;
-    }>
-  ) =>
-    httpRequest<
-      Array<{
-        employeeId: number;
-        employeeCode: string;
-        name: string;
-        dept: string;
-        role: string;
-        shift: 'Day' | 'Night';
-        gross: number;
-        userId: string | null;
-      }>
-    >('/api/hrms/employees/bulk', {
+  bulkCreateHrmsEmployees: (payload: HrmsEmployeePayload[]) =>
+    httpRequest<HrmsEmployeeApiRecord[]>('/api/hrms/employees/bulk', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  createHrmsEmployee: (payload: {
-    name: string;
-    dept: string;
-    role: string;
-    shift: 'Day' | 'Night';
-    gross: number;
-  }) =>
-    httpRequest<{
-      employeeId: number;
-      employeeCode: string;
-      name: string;
-      dept: string;
-      role: string;
-      shift: 'Day' | 'Night';
-      gross: number;
-      userId: string | null;
-    }>('/api/hrms/employees', {
+  createHrmsEmployee: (payload: HrmsEmployeePayload) =>
+    httpRequest<HrmsEmployeeApiRecord>('/api/hrms/employees', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  updateHrmsEmployee: (
-    employeeId: number,
-    payload: {
-      name: string;
-      dept: string;
-      role: string;
-      shift: 'Day' | 'Night';
-      gross: number;
-    }
-  ) =>
-    httpRequest<{
-      employeeId: number;
-      employeeCode: string;
-      name: string;
-      dept: string;
-      role: string;
-      shift: 'Day' | 'Night';
-      gross: number;
-      userId: string | null;
-    }>(`/api/hrms/employees/${employeeId}`, {
+  updateHrmsEmployee: (employeeId: number, payload: HrmsEmployeePayload) =>
+    httpRequest<HrmsEmployeeApiRecord>(`/api/hrms/employees/${employeeId}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+
+  getHrmsAttendance: (month?: string, signal?: AbortSignal) =>
+    httpRequest<HrmsAttendanceApiRecord[]>(
+      `/api/hrms/attendance${buildQueryString({ month })}`,
+      { signal }
+    ),
+
+  upsertHrmsAttendance: (payload: HrmsAttendanceUpsertPayload) =>
+    httpRequest<HrmsAttendanceApiRecord>('/api/hrms/attendance', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  bulkUpsertHrmsAttendance: (payload: HrmsAttendanceUpsertPayload[]) =>
+    httpRequest<HrmsAttendanceApiRecord[]>('/api/hrms/attendance/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getHrmsLeaves: (signal?: AbortSignal) =>
+    httpRequest<HrmsLeaveApiRecord[]>('/api/hrms/leaves', { signal }),
+
+  createHrmsLeave: (payload: HrmsLeaveCreatePayload) =>
+    httpRequest<HrmsLeaveApiRecord>('/api/hrms/leaves', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  decideHrmsLeave: (leaveRequestId: number, approved: boolean) =>
+    httpRequest<HrmsLeaveApiRecord>(`/api/hrms/leaves/${leaveRequestId}/decision`, {
+      method: 'PATCH',
+      body: JSON.stringify({ approved }),
+    }),
+
+  getHrmsPayrollStatuses: (signal?: AbortSignal) =>
+    httpRequest<Record<string, HrmsPayrollStatusValue>>('/api/hrms/payroll/statuses', {
+      signal,
+    }),
+
+  updateHrmsPayrollStatus: (payMonth: string, status: HrmsPayrollStatusValue) =>
+    httpRequest<{ payMonth: string; status: HrmsPayrollStatusValue }>(
+      `/api/hrms/payroll/statuses/${encodeURIComponent(payMonth)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ status }),
+      }
+    ),
 
   getPatientPortalMe: (signal?: AbortSignal) =>
     httpRequest<{
       patient: PatientRecord | null;
       preAuthorizations: PreAuthorizationRecord[];
     }>('/api/patient-portal/me', { signal }),
+
+  getCopilotCapabilities: (scopeRole?: string, signal?: AbortSignal) =>
+    httpRequest<CopilotCapabilities>(
+      `/api/ai/copilot/capabilities${buildQueryString({ scopeRole })}`,
+      { signal }
+    ),
+
+  getCopilotConversations: (signal?: AbortSignal) =>
+    httpRequest<CopilotConversationSummary[]>('/api/ai/copilot/conversations', { signal }),
+
+  createCopilotConversation: (payload?: { title?: string; activeSection?: string }) =>
+    httpRequest<CopilotConversationSummary>('/api/ai/copilot/conversations', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  getCopilotConversation: (conversationId: string, signal?: AbortSignal) =>
+    httpRequest<CopilotConversationDetail>(
+      `/api/ai/copilot/conversations/${encodeURIComponent(conversationId)}`,
+      { signal }
+    ),
+
+  renameCopilotConversation: (conversationId: string, title: string) =>
+    httpRequest<CopilotConversationSummary>(
+      `/api/ai/copilot/conversations/${encodeURIComponent(conversationId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ title }),
+      }
+    ),
+
+  deleteCopilotConversation: (conversationId: string) =>
+    httpRequest<void>(`/api/ai/copilot/conversations/${encodeURIComponent(conversationId)}`, {
+      method: 'DELETE',
+    }),
+
+  askGlobalCopilot: (payload: {
+    prompt: string;
+    conversationId?: string;
+    activeSection?: string;
+    scopeRole?: string;
+    attachmentName?: string;
+    attachmentMimeType?: string;
+    attachmentBase64?: string;
+    attachmentText?: string;
+  }) =>
+    httpRequest<CopilotResponse>('/api/ai/copilot/ask', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

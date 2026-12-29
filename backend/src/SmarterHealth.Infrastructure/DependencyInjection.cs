@@ -2,14 +2,16 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SmarterHealth.Application.Abstractions;
+using SmarterHealth.Application.Abstractions.Hrms;
 using SmarterHealth.Infrastructure.AI;
 using SmarterHealth.Infrastructure.Persistence;
+using SmarterHealth.Infrastructure.Persistence.Hrms;
 using SmarterHealth.Infrastructure.Security;
 
 namespace SmarterHealth.Infrastructure;
 
 /// <summary>
-/// Registers EF Core 8 SQL Server contexts, cryptographic security services, and external AI intake adapters.
+/// Registers EF Core 10 SQL Server contexts, cryptographic security services, and external AI intake adapters.
 /// </summary>
 public static class DependencyInjection
 {
@@ -29,6 +31,12 @@ public static class DependencyInjection
 
         services.AddScoped<IApplicationWriteDbContext>(sp => sp.GetRequiredService<SmarterHealthDbContext>());
         services.AddScoped<IApplicationReadDbContext, SmarterHealthReadDbContext>();
+
+        // Dapper repositories scoped exclusively to HRMS
+        services.AddScoped<IHrmsEmployeeRepository, HrmsEmployeeDapperRepository>();
+        services.AddScoped<IHrmsAttendanceRepository, HrmsAttendanceDapperRepository>();
+        services.AddScoped<IHrmsLeaveRepository, HrmsLeaveDapperRepository>();
+        services.AddScoped<IHrmsPayrollRepository, HrmsPayrollDapperRepository>();
 
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddSingleton<IJwtTokenGenerator, JwtTokenGenerator>();

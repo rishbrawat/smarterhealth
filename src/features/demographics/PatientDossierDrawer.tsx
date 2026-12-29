@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { yupResolver } from '@hookform/resolvers/yup';
-import { FileCheck2, Pencil, Printer, Trash2 } from 'lucide-react';
+import { FileCheck2, Pencil, Printer, Sparkles, Trash2 } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
+import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { apiClient } from '../../shared/api/apiClient';
 import type { PatientRecord } from '../../shared/types/healthcare';
+import { CopyButton } from '../../shared/ui/CopyButton';
 import { AlertBanner, DrawerPanel } from '../../shared/ui/Primitives';
 import { formatEditorialDate } from '../../shared/utils/formatters';
 import {
@@ -31,6 +33,7 @@ export function PatientDossierDrawer({
   onArchived,
   onStartPreAuth,
 }: PatientDossierDrawerProps) {
+  const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [archiving, setArchiving] = useState(false);
@@ -53,6 +56,7 @@ export function PatientDossierDrawer({
   if (!patient) return null;
 
   const fullName = `${patient.firstName}${patient.middleName ? ` ${patient.middleName}` : ''} ${patient.lastName}`;
+  const scopilotPrompt = `Summarize the patient record for ${fullName} (MRN ${patient.mrn}) and highlight any missing demographics or insurance coverage details.`;
 
   function beginEdit() {
     if (!patient) return;
@@ -108,14 +112,24 @@ export function PatientDossierDrawer({
         widthClass="max-w-2xl"
         headerActions={
           !editing ? (
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] bg-[var(--surface)] border border-[var(--rule-strong)] hover:bg-[var(--surface-hover)] rounded-sm transition-colors whitespace-nowrap"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print Summary</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => navigate(`/scopilot?prompt=${encodeURIComponent(scopilotPrompt)}`)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--surface-hover)] bg-[var(--surface)] border border-[var(--rule-strong)] rounded-sm transition-colors whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Ask Scopilot</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] hover:text-[var(--ink)] bg-[var(--surface)] border border-[var(--rule-strong)] hover:bg-[var(--surface-hover)] rounded-sm transition-colors whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Summary</span>
+              </button>
+            </>
           ) : undefined
         }
       >
@@ -183,6 +197,13 @@ export function PatientDossierDrawer({
                 Identity &amp; Clinical Profile
               </h3>
               <dl className="mt-3.5 grid grid-cols-2 gap-x-6 gap-y-4 text-sm">
+                <div className="col-span-2">
+                  <dt className="text-xs text-[var(--ink-muted)]">Medical Record Number (MRN)</dt>
+                  <dd className="mt-0.5 inline-flex items-center gap-1.5 font-mono tabular-nums text-[var(--ink)]">
+                    <span>{patient.mrn}</span>
+                    <CopyButton value={patient.mrn} label="MRN" />
+                  </dd>
+                </div>
                 <div>
                   <dt className="text-xs text-[var(--ink-muted)]">Date of Birth / Age</dt>
                   <dd className="mt-0.5 font-mono tabular-nums text-[var(--ink)]">
@@ -227,8 +248,9 @@ export function PatientDossierDrawer({
               <dl className="mt-3.5 grid grid-cols-2 gap-x-6 gap-y-4 text-sm">
                 <div>
                   <dt className="text-xs text-[var(--ink-muted)]">Primary Phone</dt>
-                  <dd className="mt-0.5 font-mono tabular-nums text-[var(--ink)]">
-                    {patient.phone}
+                  <dd className="mt-0.5 inline-flex items-center gap-1.5 font-mono tabular-nums text-[var(--ink)]">
+                    <span>{patient.phone}</span>
+                    {patient.phone && <CopyButton value={patient.phone} label="phone number" />}
                   </dd>
                 </div>
                 <div>
@@ -239,7 +261,10 @@ export function PatientDossierDrawer({
                 </div>
                 <div className="col-span-2">
                   <dt className="text-xs text-[var(--ink-muted)]">Email Address</dt>
-                  <dd className="mt-0.5 text-[var(--ink)]">{patient.email ?? 'Not recorded'}</dd>
+                  <dd className="mt-0.5 inline-flex items-center gap-1.5 text-[var(--ink)]">
+                    <span>{patient.email ?? 'Not recorded'}</span>
+                    {patient.email && <CopyButton value={patient.email} label="email address" />}
+                  </dd>
                 </div>
                 <div className="col-span-2">
                   <dt className="text-xs text-[var(--ink-muted)]">Address</dt>
@@ -281,9 +306,14 @@ export function PatientDossierDrawer({
                 </div>
                 <div>
                   <dt className="text-xs text-[var(--ink-muted)]">Policy / Group</dt>
-                  <dd className="mt-0.5 font-mono tabular-nums text-[var(--ink)]">
-                    {patient.insurancePolicyNumber ?? '—'}
-                    {patient.insuranceGroupNumber ? ` / Grp ${patient.insuranceGroupNumber}` : ''}
+                  <dd className="mt-0.5 inline-flex items-center gap-1.5 font-mono tabular-nums text-[var(--ink)]">
+                    <span>
+                      {patient.insurancePolicyNumber ?? '—'}
+                      {patient.insuranceGroupNumber ? ` / Grp ${patient.insuranceGroupNumber}` : ''}
+                    </span>
+                    {patient.insurancePolicyNumber && (
+                      <CopyButton value={patient.insurancePolicyNumber} label="policy number" />
+                    )}
                   </dd>
                 </div>
               </dl>

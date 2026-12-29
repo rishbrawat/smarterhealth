@@ -199,6 +199,75 @@ export interface FrontDeskDashboardData {
   recentPreAuthorizations: PreAuthorizationRecord[];
 }
 
+export interface DoctorDashboardData {
+  totalPatients: number;
+  totalPreAuths: number;
+  pendingPreAuths: number;
+  approvedPreAuths: number;
+  deniedPreAuths: number;
+  recentPendingPreAuthorizations: PreAuthorizationRecord[];
+}
+
+export interface HrmsEmployeeApiRecord {
+  employeeId: number;
+  employeeCode: string;
+  name: string;
+  dept: string;
+  role: string;
+  shift: 'Day' | 'Night';
+  gross: number;
+  userId: string | null;
+}
+
+export interface HrmsEmployeePayload {
+  name: string;
+  dept: string;
+  role: string;
+  shift: 'Day' | 'Night';
+  gross: number;
+}
+
+export interface HrmsAttendanceApiRecord {
+  employeeCode: string;
+  date: string;
+  st: 'P' | 'A' | 'H' | 'L' | 'WO' | 'HO';
+  inT: number | null;
+  out: number | null;
+  hrs: number;
+  late: boolean;
+  manual: boolean;
+}
+
+export interface HrmsAttendanceUpsertPayload {
+  employeeCode: string;
+  date: string;
+  st: 'P' | 'A' | 'H' | 'L' | 'WO' | 'HO';
+  inT?: number | null;
+  out?: number | null;
+  hrs?: number;
+  late?: boolean;
+}
+
+export interface HrmsLeaveApiRecord {
+  id: number;
+  empId: string;
+  type: 'Sick' | 'Casual' | 'Earned' | 'Unpaid';
+  from: string;
+  to: string;
+  reason: string;
+  st: 'Pending' | 'Approved' | 'Rejected';
+}
+
+export interface HrmsLeaveCreatePayload {
+  empId: string;
+  type: 'Sick' | 'Casual' | 'Earned' | 'Unpaid';
+  from: string;
+  to: string;
+  reason: string;
+}
+
+export type HrmsPayrollStatusValue = 'draft' | 'locked' | 'approved' | 'paid';
+
 export type AppSection =
   | 'dashboard'
   | 'registration'
@@ -207,7 +276,8 @@ export type AppSection =
   | 'admin-users'
   | 'hrms'
   | 'doctor-panel'
-  | 'patient-portal';
+  | 'patient-portal'
+  | 'scopilot';
 
 export const GENDER_OPTIONS: PatientGender[] = [
   'Female',

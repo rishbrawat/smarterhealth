@@ -3,7 +3,8 @@ import { RefreshCw } from 'lucide-react';
 import { apiClient, isAbortError } from '../../shared/api/apiClient';
 import type { PatientRecord, PreAuthorizationRecord } from '../../shared/types/healthcare';
 import { AlertBanner, EmptyLedger, PageHeader } from '../../shared/ui/Primitives';
-import { formatEditorialDate, preAuthStatusInk } from '../../shared/utils/formatters';
+import { PreAuthStatusBadge } from '../../shared/ui/StatusBadge';
+import { formatEditorialDate } from '../../shared/utils/formatters';
 
 export function PatientPortalPage() {
   const [patient, setPatient] = useState<PatientRecord | null>(null);
@@ -166,10 +167,8 @@ export function PatientPortalPage() {
                         <td className="py-3.5 px-4 font-mono text-xs tabular-nums text-[var(--ink-secondary)] whitespace-nowrap">
                           {formatEditorialDate(pa.requestedServiceDate)}
                         </td>
-                        <td
-                          className={`py-3.5 px-6 text-right text-xs font-semibold whitespace-nowrap ${preAuthStatusInk(pa.status)}`}
-                        >
-                          {pa.status}
+                        <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                          <PreAuthStatusBadge status={pa.status} compact />
                         </td>
                       </tr>
                     ))}

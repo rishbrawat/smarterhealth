@@ -1,7 +1,16 @@
 import { useRef, useState, type ChangeEvent } from 'react';
-import { ArrowUpRight, FileUp, Loader2, Sparkles, X } from 'lucide-react';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  FileUp,
+  Loader2,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import type { AiExtractedPatient } from '../../shared/types/healthcare';
-import { AlertBanner, SegmentedControl, TextareaField } from '../../shared/ui/Primitives';
+import { AlertBanner, TextareaField } from '../../shared/ui/Primitives';
 import { REQUIRED_FIELD_TARGETS } from './patientFormModel';
 
 export interface AttachedDocument {
@@ -36,7 +45,8 @@ export function AiSourcePane({
   report,
   extractedCount,
 }: AiSourcePaneProps) {
-  const [sourceTab, setSourceTab] = useState<'notes' | 'document'>('notes');
+  const [notesOpen, setNotesOpen] = useState(true);
+  const [docOpen, setDocOpen] = useState(true);
   const [fileError, setFileError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -91,33 +101,65 @@ export function AiSourcePane({
         </p>
       </div>
 
-      <SegmentedControl
-        ariaLabel="Intake source format"
-        value={sourceTab}
-        onChange={setSourceTab}
-        options={[
-          { value: 'notes', label: 'Clinical Notes' },
-          {
-            value: 'document',
-            label: attachedFile ? 'Document (1)' : 'Upload Document',
-          },
-        ]}
-      />
+      <div className="flex flex-col gap-3">
+        <section className="border border-[var(--rule)] rounded-sm bg-[var(--canvas)]/40 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setNotesOpen((prev) => !prev)}
+            aria-expanded={notesOpen}
+            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left bg-[var(--surface-subtle)]/60 hover:bg-[var(--surface-hover)] transition-colors"
+          >
+            <span className="flex items-center gap-2 text-xs font-medium text-[var(--ink)]">
+              {notesOpen ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+              )}
+              <span>Clinical Notes</span>
+            </span>
+            {intakeNotes.trim().length > 0 && (
+              <span className="text-[11px] font-mono tabular-nums text-[var(--accent)]">
+                {intakeNotes.trim().length} chars
+              </span>
+            )}
+          </button>
 
-      {sourceTab === 'notes' ? (
-        <TextareaField
-          id="ai-source-notes"
-          label="Referral Text or Phone Intake Transcript"
-          rows={9}
-          value={intakeNotes}
-          onChange={(e) => onIntakeNotesChange(e.target.value)}
-          placeholder="Paste raw referral notes, patient intake transcript, contact details, residential address, emergency contact, allergies, and insurance coverage..."
-        />
-      ) : (
-        <div>
-          <span className="block text-xs font-medium text-[var(--ink-secondary)]">
-            Intake Form or Insurance Card (JPEG, PNG, WEBP, PDF)
-          </span>
+          {notesOpen && (
+            <div className="p-3 border-t border-[var(--rule)] bg-[var(--surface)]">
+              <TextareaField
+                id="ai-source-notes"
+                label="Referral Text or Phone Intake Transcript"
+                rows={5}
+                value={intakeNotes}
+                onChange={(e) => onIntakeNotesChange(e.target.value)}
+                placeholder="Paste raw referral notes, patient intake transcript, contact details, residential address, emergency contact, allergies, and insurance coverage..."
+              />
+            </div>
+          )}
+        </section>
+
+        <section className="border border-[var(--rule)] rounded-sm bg-[var(--canvas)]/40 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setDocOpen((prev) => !prev)}
+            aria-expanded={docOpen}
+            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left bg-[var(--surface-subtle)]/60 hover:bg-[var(--surface-hover)] transition-colors"
+          >
+            <span className="flex items-center gap-2 text-xs font-medium text-[var(--ink)]">
+              {docOpen ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
+              )}
+              <span>Uploaded Document</span>
+            </span>
+            {attachedFile ? (
+              <span className="text-[11px] font-mono text-[var(--accent)]">1 attached</span>
+            ) : (
+              <span className="text-[11px] text-[var(--ink-muted)]">Optional</span>
+            )}
+          </button>
+
           <input
             ref={inputRef}
             type="file"
@@ -126,57 +168,72 @@ export function AiSourcePane({
             className="hidden"
           />
 
-          {!attachedFile ? (
-            <button
-              type="button"
-              onClick={() => inputRef.current?.click()}
-              className="mt-2 w-full h-52 px-6 border border-dashed border-[var(--rule-strong)] hover:border-[var(--accent)] bg-[var(--canvas)] hover:bg-[var(--accent-tint)]/60 rounded-sm flex flex-col items-center justify-center gap-2 text-center transition-colors"
-            >
-              <FileUp className="w-5 h-5 text-[var(--accent)]" />
-              <span className="text-xs font-medium text-[var(--ink)]">
-                Select intake sheet or insurance card
+          {docOpen && (
+            <div className="p-3 border-t border-[var(--rule)] bg-[var(--surface)]">
+              <span className="block text-xs font-medium text-[var(--ink-secondary)]">
+                Intake Form or Insurance Card (JPEG, PNG, WEBP, PDF)
               </span>
-              <span className="text-[11px] text-[var(--ink-muted)]">
-                JPEG, PNG, WEBP, or PDF up to 8 MB
-              </span>
-            </button>
-          ) : (
-            <div className="mt-2 border border-[var(--rule)] rounded-sm bg-[var(--canvas)] p-3 space-y-3">
-              {attachedFile.previewUrl && (
-                <img
-                  src={attachedFile.previewUrl}
-                  alt="Uploaded intake document preview"
-                  referrerPolicy="no-referrer"
-                  className="w-full max-h-52 object-contain bg-[var(--surface)] border border-[var(--rule)]"
-                />
-              )}
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-mono text-[var(--ink)] truncate">{attachedFile.name}</span>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => inputRef.current?.click()}
-                    className="text-xs font-medium text-[var(--accent)] hover:underline"
-                  >
-                    Replace
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAttachFile(null);
-                      if (inputRef.current) inputRef.current.value = '';
-                    }}
-                    aria-label="Remove document"
-                    className="p-1 text-[var(--ink-muted)] hover:text-[var(--status-denied)]"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+
+              {!attachedFile ? (
+                <button
+                  type="button"
+                  onClick={() => inputRef.current?.click()}
+                  className="mt-2 w-full h-28 px-4 border border-dashed border-[var(--rule-strong)] hover:border-[var(--accent)] bg-[var(--canvas)] hover:bg-[var(--accent-tint)]/60 rounded-sm flex flex-col items-center justify-center gap-1.5 text-center transition-colors"
+                >
+                  <FileUp className="w-4 h-4 text-[var(--accent)]" />
+                  <span className="text-xs font-medium text-[var(--ink)]">
+                    Select intake sheet or insurance card
+                  </span>
+                  <span className="text-[11px] text-[var(--ink-muted)]">
+                    JPEG, PNG, WEBP, or PDF up to 8 MB
+                  </span>
+                </button>
+              ) : (
+                <div className="mt-2 border border-[var(--rule)] rounded-sm bg-[var(--canvas)] p-2.5 space-y-2.5">
+                  {attachedFile.previewUrl ? (
+                    <img
+                      src={attachedFile.previewUrl}
+                      alt="Uploaded intake document preview"
+                      referrerPolicy="no-referrer"
+                      className="w-full max-h-44 object-contain bg-[var(--surface)] border border-[var(--rule)] rounded-sm"
+                    />
+                  ) : (
+                    <div className="flex items-center gap-2 px-3 py-2.5 bg-[var(--surface)] border border-[var(--rule)] rounded-sm text-xs text-[var(--ink-secondary)]">
+                      <FileText className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                      <span>PDF attached — ready for AI extraction</span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-mono text-[var(--ink)] truncate">
+                      {attachedFile.name}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => inputRef.current?.click()}
+                        className="text-xs font-medium text-[var(--accent)] hover:underline"
+                      >
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onAttachFile(null);
+                          if (inputRef.current) inputRef.current.value = '';
+                        }}
+                        aria-label="Remove document"
+                        className="p-1 text-[var(--ink-muted)] hover:text-[var(--status-denied)]"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
-        </div>
-      )}
+        </section>
+      </div>
 
       {(fileError || extractError) && (
         <AlertBanner

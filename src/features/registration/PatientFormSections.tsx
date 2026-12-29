@@ -1,3 +1,4 @@
+import type { FocusEvent } from 'react';
 import type { FieldErrors, UseFormRegister } from 'react-hook-form';
 import {
   BLOOD_GROUP_OPTIONS,
@@ -5,7 +6,35 @@ import {
   MARITAL_STATUS_OPTIONS,
 } from '../../shared/types/healthcare';
 import { SelectField, TextField } from '../../shared/ui/Primitives';
+import { smartTitleCase } from '../../shared/utils/formatters';
 import type { PatientFormValues } from '../../shared/validation/schemas';
+
+const trimLower = (value: string) => value.trim().toLowerCase();
+const trimUpper = (value: string) => value.trim().toUpperCase();
+
+function computeAgeYears(isoDate: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const dob = new Date(Date.UTC(year, month, day));
+  if (
+    Number.isNaN(dob.getTime()) ||
+    dob.getUTCFullYear() !== year ||
+    dob.getUTCMonth() !== month ||
+    dob.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const now = new Date();
+  let age = now.getUTCFullYear() - dob.getUTCFullYear();
+  const monthDiff = now.getUTCMonth() - dob.getUTCMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && now.getUTCDate() < dob.getUTCDate())) {
+    age -= 1;
+  }
+  return age >= 0 ? age : null;
+}
 
 interface PatientFormSectionsProps {
   register: UseFormRegister<PatientFormValues>;
@@ -39,19 +68,25 @@ export function PatientFormSections({
     ? 'grid-cols-1 sm:grid-cols-2'
     : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
 
-  const dateOfBirthValue = values?.dateOfBirth ?? '';
-  const computedAge = (() => {
-    if (!dateOfBirthValue) return null;
-    const dob = new Date(`${dateOfBirthValue}T00:00:00Z`);
-    if (Number.isNaN(dob.getTime())) return null;
-    const now = new Date();
-    let age = now.getUTCFullYear() - dob.getUTCFullYear();
-    const monthDiff = now.getUTCMonth() - dob.getUTCMonth();
-    if (monthDiff < 0 || (monthDiff === 0 && now.getUTCDate() < dob.getUTCDate())) {
-      age -= 1;
-    }
-    return age >= 0 ? age : null;
-  })();
+  const registerNormalized = (
+    name: keyof PatientFormValues,
+    transform: (value: string) => string
+  ) => {
+    const registered = register(name);
+    return {
+      ...registered,
+      onBlur: (event: FocusEvent<HTMLInputElement>) => {
+        const next = transform(event.target.value);
+        if (next !== event.target.value) {
+          event.target.value = next;
+          void registered.onChange(event);
+        }
+        return registered.onBlur(event);
+      },
+    };
+  };
+
+  const computedAge = computeAgeYears(values?.dateOfBirth ?? '');
 
   return (
     <div className="space-y-8">
@@ -64,14 +99,14 @@ export function PatientFormSections({
             provenance={isExtracted('firstName')}
             missingHighlight={isMissing('firstName')}
             error={errors.firstName?.message}
-            {...register('firstName')}
+            {...registerNormalized('firstName', smartTitleCase)}
           />
           <TextField
             id={`${idPrefix}-middleName`}
             label="Middle Name"
             provenance={isExtracted('middleName')}
             error={errors.middleName?.message}
-            {...register('middleName')}
+            {...registerNormalized('middleName', smartTitleCase)}
           />
           <TextField
             id={`${idPrefix}-lastName`}
@@ -79,12 +114,14 @@ export function PatientFormSections({
             provenance={isExtracted('lastName')}
             missingHighlight={isMissing('lastName')}
             error={errors.lastName?.message}
-            {...register('lastName')}
+            {...registerNormalized('lastName', smartTitleCase)}
           />
           <TextField
             id={`${idPrefix}-dateOfBirth`}
             label={
-              computedAge !== null ? `Date of Birth * (Age: ${computedAge})` : 'Date of Birth *'
+              computedAge !== null
+                ? `Date of Birth * · Age: ${computedAge} ${computedAge === 1 ? 'yr' : 'yrs'}`
+                : 'Date of Birth *'
             }
             type="date"
             mono
@@ -101,6 +138,7 @@ export function PatientFormSections({
             error={errors.gender?.message}
             {...register('gender')}
           >
+            <option value="">Select gender</option>
             {GENDER_OPTIONS.map((g) => (
               <option key={g} value={g}>
                 {g}
@@ -176,7 +214,7 @@ export function PatientFormSections({
             placeholder="patient@example.com"
             provenance={isExtracted('email')}
             error={errors.email?.message}
-            {...register('email')}
+            {...registerNormalized('email', trimLower)}
           />
           <TextField
             id={`${idPrefix}-addressLine1`}
@@ -185,14 +223,14 @@ export function PatientFormSections({
             provenance={isExtracted('addressLine1')}
             missingHighlight={isMissing('addressLine1')}
             error={errors.addressLine1?.message}
-            {...register('addressLine1')}
+            {...registerNormalized('addressLine1', smartTitleCase)}
           />
           <TextField
             id={`${idPrefix}-addressLine2`}
             label="Apartment / Suite"
             provenance={isExtracted('addressLine2')}
             error={errors.addressLine2?.message}
-            {...register('addressLine2')}
+            {...registerNormalized('addressLine2', smartTitleCase)}
           />
           <TextField
             id={`${idPrefix}-city`}
@@ -200,7 +238,7 @@ export function PatientFormSections({
             provenance={isExtracted('city')}
             missingHighlight={isMissing('city')}
             error={errors.city?.message}
-            {...register('city')}
+            {...registerNormalized('city', smartTitleCase)}
           />
           <TextField
             id={`${idPrefix}-stateProvince`}
@@ -208,7 +246,7 @@ export function PatientFormSections({
             provenance={isExtracted('stateProvince')}
             missingHighlight={isMissing('stateProvince')}
             error={errors.stateProvince?.message}
-            {...register('stateProvince')}
+            {...registerNormalized('stateProvince', smartTitleCase)}
           />
           <div className="grid grid-cols-2 gap-3">
             <TextField
@@ -218,14 +256,14 @@ export function PatientFormSections({
               provenance={isExtracted('postalCode')}
               missingHighlight={isMissing('postalCode')}
               error={errors.postalCode?.message}
-              {...register('postalCode')}
+              {...registerNormalized('postalCode', trimUpper)}
             />
             <TextField
               id={`${idPrefix}-country`}
               label="Country"
               provenance={isExtracted('country')}
               error={errors.country?.message}
-              {...register('country')}
+              {...registerNormalized('country', smartTitleCase)}
             />
           </div>
         </div>
@@ -241,7 +279,7 @@ export function PatientFormSections({
             label="Emergency Contact Name"
             provenance={isExtracted('emergencyContactName')}
             error={errors.emergencyContactName?.message}
-            {...register('emergencyContactName')}
+            {...registerNormalized('emergencyContactName', smartTitleCase)}
           />
           <TextField
             id={`${idPrefix}-ecPhone`}
@@ -258,7 +296,7 @@ export function PatientFormSections({
             placeholder="e.g. Spouse, Parent"
             provenance={isExtracted('emergencyContactRelation')}
             error={errors.emergencyContactRelation?.message}
-            {...register('emergencyContactRelation')}
+            {...registerNormalized('emergencyContactRelation', smartTitleCase)}
           />
           <TextField
             id={`${idPrefix}-insProvider`}
@@ -274,7 +312,7 @@ export function PatientFormSections({
             mono
             provenance={isExtracted('insurancePolicyNumber')}
             error={errors.insurancePolicyNumber?.message}
-            {...register('insurancePolicyNumber')}
+            {...registerNormalized('insurancePolicyNumber', trimUpper)}
           />
           <TextField
             id={`${idPrefix}-insGroup`}
@@ -282,7 +320,7 @@ export function PatientFormSections({
             mono
             provenance={isExtracted('insuranceGroupNumber')}
             error={errors.insuranceGroupNumber?.message}
-            {...register('insuranceGroupNumber')}
+            {...registerNormalized('insuranceGroupNumber', trimUpper)}
           />
           <TextField
             id={`${idPrefix}-allergies`}

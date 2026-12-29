@@ -61,3 +61,26 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   Doctor: 'Physician',
   Patient: 'Patient',
 };
+
+const LOWERCASE_WORDS = new Set(['of', 'and', 'the', 'in', 'on', 'at', 'to', 'for', 'de', 'la']);
+const UPPERCASE_WORDS = new Set(['po', 'box', 'ne', 'nw', 'se', 'sw', 'usa', 'uk', 'dr', 'mr', 'mrs', 'ms']);
+
+/**
+ * Smart title-case for human names and addresses (preserves small words and directional acronyms).
+ */
+export function smartTitleCase(raw: string): string {
+  const trimmed = raw.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return '';
+  return trimmed
+    .split(' ')
+    .map((word, index) => {
+      const lower = word.toLowerCase();
+      if (index > 0 && LOWERCASE_WORDS.has(lower)) return lower;
+      if (UPPERCASE_WORDS.has(lower)) return lower.toUpperCase();
+      return lower
+        .split('-')
+        .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : part))
+        .join('-');
+    })
+    .join(' ');
+}

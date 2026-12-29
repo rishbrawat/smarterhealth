@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { getRecentMonths, getTodayDateKey, HRMS_DEPARTMENTS } from '../data/hrmsConfig';
 import type {
@@ -262,7 +263,8 @@ export function HrmsAttendanceTab({
 
         <div className="ml-auto flex items-center gap-2">
           {isLocked && (
-            <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-sky-500/15 text-sky-700 dark:text-sky-300">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+              <Lock className="w-3 h-3" />
               Locked for payroll
             </span>
           )}
@@ -289,6 +291,19 @@ export function HrmsAttendanceTab({
           />
         </div>
       </div>
+
+      {isLocked && (
+        <div
+          role="status"
+          className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs"
+        >
+          <Lock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>
+            <span className="font-semibold">{formatMonthLabel(month)} is locked for payroll.</span>{' '}
+            Attendance edits are disabled until unlocked in Payroll.
+          </span>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--ink-muted)]">
         {(

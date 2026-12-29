@@ -10,18 +10,51 @@ interface HrmsLeaveTabProps {
   onDecision: (leaveId: number, approved: boolean) => void;
 }
 
+type LeaveStatusFilter = 'All' | 'Pending' | 'Approved' | 'Rejected';
+
+const STATUS_FILTERS: LeaveStatusFilter[] = ['All', 'Pending', 'Approved', 'Rejected'];
+
+const LEAVE_STATUS_STYLES: Record<
+  HrmsLeaveRequest['st'],
+  { pill: string; dot: string }
+> = {
+  Approved: {
+    pill: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
+    dot: 'bg-emerald-500',
+  },
+  Rejected: {
+    pill: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25',
+    dot: 'bg-rose-500',
+  },
+  Pending: {
+    pill: 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25',
+    dot: 'bg-amber-500',
+  },
+};
+
 export function HrmsLeaveTab({
   employees,
   leaves,
   onCreateLeave,
   onDecision,
 }: HrmsLeaveTabProps) {
+  const [statusFilter, setStatusFilter] = useState<LeaveStatusFilter>('All');
   const [modalOpen, setModalOpen] = useState(false);
   const [empId, setEmpId] = useState('');
   const [type, setType] = useState<LeaveType>('Casual');
   const [from, setFrom] = useState(getTodayDateKey);
   const [to, setTo] = useState(getTodayDateKey);
   const [reason, setReason] = useState('');
+
+  const statusCounts: Record<LeaveStatusFilter, number> = {
+    All: leaves.length,
+    Pending: leaves.filter((l) => l.st === 'Pending').length,
+    Approved: leaves.filter((l) => l.st === 'Approved').length,
+    Rejected: leaves.filter((l) => l.st === 'Rejected').length,
+  };
+
+  const filteredLeaves =
+    statusFilter === 'All' ? leaves : leaves.filter((l) => l.st === statusFilter);
 
   function openModal() {
     if (employees.length === 0) {
@@ -53,10 +86,44 @@ export function HrmsLeaveTab({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <p className="text-xs text-[var(--ink-secondary)]">
-          {leaves.length} leave request{leaves.length === 1 ? '' : 's'} recorded.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div
+            role="group"
+            aria-label="Filter leave requests by status"
+            className="inline-flex items-center rounded-md border border-[var(--rule)] bg-[var(--surface-subtle)] p-0.5"
+          >
+            {STATUS_FILTERS.map((filter) => {
+              const active = statusFilter === filter;
+              return (
+                <button
+                  key={filter}
+                  type="button"
+                  onClick={() => setStatusFilter(filter)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <span>{filter}</span>
+                  <span
+                    className={`tabular-nums text-[11px] ${
+                      active ? 'text-[var(--ink-secondary)]' : 'text-[var(--ink-muted)]'
+                    }`}
+                  >
+                    {statusCounts[filter]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-xs text-[var(--ink-secondary)]">
+            {statusFilter === 'All'
+              ? `${leaves.length} leave request${leaves.length === 1 ? '' : 's'} recorded.`
+              : `Showing ${filteredLeaves.length} of ${leaves.length} requests.`}
+          </p>
+        </div>
         <button
           type="button"
           onClick={openModal}
@@ -81,21 +148,18 @@ export function HrmsLeaveTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--rule)]">
-              {leaves.length === 0 ? (
+              {filteredLeaves.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-6 text-xs text-[var(--ink-muted)] text-center">
-                    No leave requests yet.
+                    {leaves.length === 0
+                      ? 'No leave requests yet.'
+                      : `No ${statusFilter.toLowerCase()} leave requests.`}
                   </td>
                 </tr>
               ) : (
-                leaves.map((leave) => {
+                filteredLeaves.map((leave) => {
                   const employee = employees.find((e) => e.id === leave.empId);
-                  const badgeClass =
-                    leave.st === 'Approved'
-                      ? 'bg-[var(--alert-success-bg)] text-[var(--alert-success-ink)]'
-                      : leave.st === 'Rejected'
-                        ? 'bg-[var(--alert-error-bg)] text-[var(--alert-error-ink)]'
-                        : 'bg-[var(--alert-warn-bg)] text-[var(--alert-warn-ink)]';
+                  const statusStyle = LEAVE_STATUS_STYLES[leave.st];
 
                   return (
                     <tr key={leave.id}>
@@ -111,7 +175,10 @@ export function HrmsLeaveTab({
                       </td>
                       <td className="px-4 py-2.5 text-[var(--ink-secondary)]">{leave.reason}</td>
                       <td className="px-4 py-2.5">
-                        <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${badgeClass}`}>
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-xs font-medium ${statusStyle.pill}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${statusStyle.dot}`} />
                           {leave.st}
                         </span>
                       </td>

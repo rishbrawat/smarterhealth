@@ -17,24 +17,30 @@ export const PAYROLL_STATUS_LABELS: Record<PayrollStatus, string> = {
   paid: 'Disbursed',
 };
 
+export const PAYROLL_COMPONENT_LABELS = {
+  basic: 'Base Pay',
+  hra: 'Housing / Benefits Allowance',
+  special: 'Differential / Stipend',
+} as const;
+
 export const DEFAULT_SALARY_CONFIG: SalaryConfig = {
-  basic: 50,
-  hra: 20,
-  otAfter: 9,
-  otMult: 2,
-  night: 300,
+  basic: 60,
+  hra: 25,
+  otAfter: 8,
+  otMult: 1.5,
+  night: 40,
   pfOn: true,
-  pf: 12,
-  pfCap: 1800,
+  pf: 6.2,
+  pfCap: 885,
   esiOn: true,
-  esi: 0.75,
-  esiLimit: 21000,
+  esi: 1.45,
+  esiLimit: 999999,
   ptOn: true,
-  pt: 200,
-  ptMin: 15000,
+  pt: 150,
+  ptMin: 2000,
   tdsOn: true,
-  std: 75000,
-  cess: 4,
+  std: 15000,
+  cess: 0,
 };
 
 export function getTodayDateKey(): string {

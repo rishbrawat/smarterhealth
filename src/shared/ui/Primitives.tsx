@@ -245,6 +245,13 @@ export function LedgerPaginationBar({
   const start = totalCount === 0 ? 0 : (page - 1) * pageSize + 1;
   const end = Math.min(totalCount, page * pageSize);
 
+  const handlePageChange = (nextPage: number) => {
+    onPageChange(nextPage);
+    if (typeof window !== 'undefined' && window.scrollY > 180) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   return (
     <div className="px-5 py-3.5 border-t border-[var(--rule)] bg-[var(--surface-subtle)]/55 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[var(--ink-secondary)]">
       <div className="font-mono tabular-nums">
@@ -271,7 +278,7 @@ export function LedgerPaginationBar({
           <button
             type="button"
             disabled={page <= 1}
-            onClick={() => onPageChange(page - 1)}
+            onClick={() => handlePageChange(page - 1)}
             aria-label="Previous page"
             className="p-1.5 bg-[var(--surface)] border border-[var(--rule-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-40 rounded-sm text-[var(--ink)] transition-colors"
           >
@@ -283,7 +290,7 @@ export function LedgerPaginationBar({
           <button
             type="button"
             disabled={page >= totalPages}
-            onClick={() => onPageChange(page + 1)}
+            onClick={() => handlePageChange(page + 1)}
             aria-label="Next page"
             className="p-1.5 bg-[var(--surface)] border border-[var(--rule-strong)] hover:bg-[var(--surface-hover)] disabled:opacity-40 rounded-sm text-[var(--ink)] transition-colors"
           >

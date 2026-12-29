@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { HRMS_DEPARTMENTS } from '../data/hrmsConfig';
+import { HRMS_DEPARTMENTS, PAYROLL_COMPONENT_LABELS } from '../data/hrmsConfig';
 import type { HrmsEmployee, SalaryConfig, ShiftType } from '../types/hrms.types';
-import { formatInr } from '../utils/hrmsFormatters';
+import { smartTitleCase } from '../../../shared/utils/formatters';
+import { formatUsd } from '../utils/hrmsFormatters';
 
 interface HrmsEmployeesTabProps {
   employees: HrmsEmployee[];
@@ -16,6 +17,12 @@ interface HrmsEmployeesTabProps {
 }
 
 const STANDARD_ROLES = ['Doctor', 'FrontDesk', 'Admin'];
+
+const FILTER_CONTROL_CLASS =
+  'h-9 px-3 rounded-md border border-[var(--rule-strong)] bg-[var(--surface)] text-xs text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20';
+
+const MODAL_FIELD_CLASS =
+  'w-full px-3 py-2 rounded-md border border-[var(--rule-strong)] bg-[var(--canvas)] text-sm text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20';
 
 export function HrmsEmployeesTab({
   employees,
@@ -36,7 +43,7 @@ export function HrmsEmployeesTab({
   const [role, setRole] = useState('');
   const [dept, setDept] = useState('Nursing');
   const [shift, setShift] = useState<ShiftType>('Day');
-  const [gross, setGross] = useState('30000');
+  const [gross, setGross] = useState('6500');
 
   const roleOptions = Array.from(
     new Set([...STANDARD_ROLES, ...employees.map((e) => e.role).filter(Boolean)])
@@ -61,7 +68,7 @@ export function HrmsEmployeesTab({
     setRole('');
     setDept('Nursing');
     setShift('Day');
-    setGross('30000');
+    setGross('6500');
   }
 
   function openEdit(employee: HrmsEmployee) {
@@ -114,7 +121,7 @@ export function HrmsEmployeesTab({
           aria-label="Filter by role category"
           value={roleFilter}
           onChange={(ev) => setRoleFilter(ev.target.value)}
-          className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)]"
+          className={FILTER_CONTROL_CLASS}
         >
           <option value="All">All categories</option>
           {roleOptions.map((r) => (
@@ -128,7 +135,7 @@ export function HrmsEmployeesTab({
           aria-label="Filter by department"
           value={deptFilter}
           onChange={(ev) => setDeptFilter(ev.target.value)}
-          className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)]"
+          className={FILTER_CONTROL_CLASS}
         >
           <option value="All">All departments</option>
           {deptOptions.map((d) => (
@@ -143,7 +150,7 @@ export function HrmsEmployeesTab({
           value={search}
           onChange={(ev) => setSearch(ev.target.value)}
           placeholder="Search staff…"
-          className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)] min-w-[180px]"
+          className={`${FILTER_CONTROL_CLASS} min-w-[200px]`}
         />
 
         <div className="ml-auto flex items-center gap-3">
@@ -156,7 +163,7 @@ export function HrmsEmployeesTab({
             <button
               type="button"
               onClick={onOpenBulkModal}
-              className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+              className="h-9 px-3 rounded-md border border-[var(--rule-strong)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/30"
             >
               Bulk Import / Export
             </button>
@@ -164,7 +171,7 @@ export function HrmsEmployeesTab({
           <button
             type="button"
             onClick={openCreate}
-            className="px-3 py-1.5 rounded-md bg-[var(--accent)] text-white text-xs font-medium hover:opacity-90"
+            className="h-9 px-3.5 rounded-md bg-[var(--accent)] text-white text-xs font-medium transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/30"
           >
             + Add employee
           </button>
@@ -182,9 +189,15 @@ export function HrmsEmployeesTab({
                 <th className="text-left px-4 py-2.5 font-medium">Category / Role</th>
                 <th className="text-left px-4 py-2.5 font-medium">Shift</th>
                 <th className="text-right px-4 py-2.5 font-medium">Monthly gross</th>
-                <th className="text-right px-4 py-2.5 font-medium">Basic</th>
-                <th className="text-right px-4 py-2.5 font-medium">HRA</th>
-                <th className="text-right px-4 py-2.5 font-medium">Special</th>
+                <th className="text-right px-4 py-2.5 font-medium">
+                  {PAYROLL_COMPONENT_LABELS.basic}
+                </th>
+                <th className="text-right px-4 py-2.5 font-medium">
+                  {PAYROLL_COMPONENT_LABELS.hra}
+                </th>
+                <th className="text-right px-4 py-2.5 font-medium">
+                  {PAYROLL_COMPONENT_LABELS.special}
+                </th>
                 <th className="text-right px-4 py-2.5 font-medium" />
               </tr>
             </thead>
@@ -217,22 +230,22 @@ export function HrmsEmployeesTab({
                     </td>
                     <td className="px-4 py-2.5 text-[var(--ink-secondary)]">{e.shift}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink)]">
-                      {formatInr(e.gross)}
+                      {formatUsd(e.gross)}
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                      {formatInr((e.gross * salaryConfig.basic) / 100)}
+                      {formatUsd((e.gross * salaryConfig.basic) / 100)}
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                      {formatInr((e.gross * salaryConfig.hra) / 100)}
+                      {formatUsd((e.gross * salaryConfig.hra) / 100)}
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                      {formatInr((e.gross * specialPct) / 100)}
+                      {formatUsd((e.gross * specialPct) / 100)}
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       <button
                         type="button"
                         onClick={() => openEdit(e)}
-                        className="px-2.5 py-1 rounded border border-[var(--rule)] text-xs text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+                        className="px-2.5 py-1 rounded-md border border-[var(--rule-strong)] text-xs text-[var(--ink)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/30"
                       >
                         Edit
                       </button>
@@ -260,7 +273,8 @@ export function HrmsEmployeesTab({
                 <input
                   value={name}
                   onChange={(ev) => setName(ev.target.value)}
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  onBlur={() => setName((prev) => smartTitleCase(prev))}
+                  className={MODAL_FIELD_CLASS}
                 />
               </label>
               <label className="text-xs text-[var(--ink-secondary)] space-y-1">
@@ -268,8 +282,9 @@ export function HrmsEmployeesTab({
                 <input
                   value={role}
                   onChange={(ev) => setRole(ev.target.value)}
+                  onBlur={() => setRole((prev) => smartTitleCase(prev))}
                   placeholder="e.g. Doctor, FrontDesk, Staff Nurse"
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  className={MODAL_FIELD_CLASS}
                 />
               </label>
               <label className="text-xs text-[var(--ink-secondary)] space-y-1">
@@ -277,7 +292,7 @@ export function HrmsEmployeesTab({
                 <select
                   value={dept}
                   onChange={(ev) => setDept(ev.target.value)}
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  className={MODAL_FIELD_CLASS}
                 >
                   {deptOptions.map((d) => (
                     <option key={d} value={d}>
@@ -291,20 +306,20 @@ export function HrmsEmployeesTab({
                 <select
                   value={shift}
                   onChange={(ev) => setShift(ev.target.value as ShiftType)}
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  className={MODAL_FIELD_CLASS}
                 >
                   <option value="Day">Day</option>
                   <option value="Night">Night</option>
                 </select>
               </label>
               <label className="text-xs text-[var(--ink-secondary)] space-y-1 sm:col-span-2">
-                <span>Monthly gross (₹)</span>
+                <span>Monthly gross ($)</span>
                 <input
                   type="number"
                   min={1}
                   value={gross}
                   onChange={(ev) => setGross(ev.target.value)}
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  className={MODAL_FIELD_CLASS}
                 />
               </label>
             </div>
@@ -312,14 +327,14 @@ export function HrmsEmployeesTab({
               <button
                 type="button"
                 onClick={closeModal}
-                className="px-3 py-1.5 rounded border border-[var(--rule)] text-xs text-[var(--ink-secondary)]"
+                className="px-3 py-1.5 rounded-md border border-[var(--rule-strong)] text-xs text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/30"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-3 py-1.5 rounded bg-[var(--accent)] text-white text-xs font-medium disabled:opacity-50"
+                className="px-3 py-1.5 rounded-md bg-[var(--accent)] text-white text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/30"
               >
                 {saving ? 'Saving…' : 'Save'}
               </button>

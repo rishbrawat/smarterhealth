@@ -9,6 +9,7 @@ export const SECTION_PATHS: Record<AppSection, string> = {
   'admin-users': '/admin/users',
   hrms: '/hrms',
   'patient-portal': '/patient-portal',
+  scopilot: '/scopilot',
 };
 
 export function defaultRouteForRole(role: UserRole): string {

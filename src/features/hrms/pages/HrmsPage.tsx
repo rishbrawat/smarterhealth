@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { apiClient, isAbortError } from '../../../shared/api/apiClient';
 import { PageHeader } from '../../../shared/ui/Primitives';
-import { HrmsAiAssistant } from '../components/HrmsAiAssistant';
+import { useAuth } from '../../auth/AuthContext';
 import { HrmsAttendanceTab } from '../components/HrmsAttendanceTab';
 import { HrmsBulkDataModal } from '../components/HrmsBulkDataModal';
 import { HrmsDashboardTab } from '../components/HrmsDashboardTab';
@@ -11,7 +10,6 @@ import { HrmsEmployeesTab } from '../components/HrmsEmployeesTab';
 import { HrmsLeaveTab } from '../components/HrmsLeaveTab';
 import { HrmsPayrollTab } from '../components/HrmsPayrollTab';
 import { HrmsSalarySetupTab } from '../components/HrmsSalarySetupTab';
-import type { LocalAiAction } from '../utils/hrmsAiUtils';
 import {
   DEFAULT_SALARY_CONFIG,
   getRecentMonths,
@@ -31,27 +29,35 @@ import {
   getAttendanceRecord,
   type AttendanceOverrides,
 } from '../utils/hrmsEngine';
-import { dayOfWeek } from '../utils/hrmsFormatters';
+import { dayOfWeek, formatHoursMinutes } from '../utils/hrmsFormatters';
 
-const STORAGE_KEY = 'smarterhealth_hrms_state_v1';
+// Only salary rule-config UI settings are stored in localStorage because they do not have SQL tables yet.
+// Employees, attendance overrides, leaves, payroll statuses, and today's punch state are persisted in SQL Server.
+const CONFIG_STORAGE_KEY = 'smarterhealth_hrms_config_v1';
 
-interface StoredHrmsState {
-  leaves: HrmsLeaveRequest[];
-  overrides: AttendanceOverrides;
-  payrollStatuses: Record<string, PayrollStatus>;
-  punch: { date: string; state: PunchState } | null;
+interface StoredHrmsConfig {
+  salaryConfig: SalaryConfig;
+  customComponents: CustomSalaryComponent[];
 }
 
-function loadStoredState(): StoredHrmsState {
+function loadStoredConfig(): StoredHrmsConfig {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(CONFIG_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredHrmsState>;
+      const parsed = JSON.parse(raw) as Partial<StoredHrmsConfig>;
+      const storedSalaryConfig =
+        parsed.salaryConfig &&
+        typeof parsed.salaryConfig === 'object' &&
+        !Array.isArray(parsed.salaryConfig)
+          ? parsed.salaryConfig
+          : null;
       return {
-        leaves: parsed.leaves ?? [],
-        overrides: parsed.overrides ?? {},
-        payrollStatuses: parsed.payrollStatuses ?? {},
-        punch: parsed.punch ?? null,
+        salaryConfig: storedSalaryConfig
+          ? { ...DEFAULT_SALARY_CONFIG, ...storedSalaryConfig }
+          : DEFAULT_SALARY_CONFIG,
+        customComponents: Array.isArray(parsed.customComponents)
+          ? parsed.customComponents
+          : [],
       };
     }
   } catch {
@@ -59,10 +65,8 @@ function loadStoredState(): StoredHrmsState {
   }
 
   return {
-    leaves: [],
-    overrides: {},
-    payrollStatuses: {},
-    punch: null,
+    salaryConfig: DEFAULT_SALARY_CONFIG,
+    customComponents: [],
   };
 }
 
@@ -76,35 +80,48 @@ const TABS: Array<{ id: HrmsTab; label: string }> = [
 ];
 
 export function HrmsPage() {
-  const [initial] = useState<StoredHrmsState>(loadStoredState);
+  const { user } = useAuth();
+  const [initialConfig] = useState<StoredHrmsConfig>(loadStoredConfig);
   const todayKey = getTodayDateKey();
   const recentMonths = getRecentMonths(3);
   const [payMonth, setPayMonth] = useState<string>(recentMonths[recentMonths.length - 1]);
-  const [payrollStatuses, setPayrollStatuses] = useState<Record<string, PayrollStatus>>(
-    initial.payrollStatuses
+  const [payrollStatuses, setPayrollStatuses] = useState<Record<string, PayrollStatus>>({});
+  const [salaryConfig, setSalaryConfig] = useState<SalaryConfig>(initialConfig.salaryConfig);
+  const [customComponents, setCustomComponents] = useState<CustomSalaryComponent[]>(
+    initialConfig.customComponents
   );
-  const [salaryConfig, setSalaryConfig] = useState<SalaryConfig>(DEFAULT_SALARY_CONFIG);
-  const [customComponents, setCustomComponents] = useState<CustomSalaryComponent[]>([]);
-  const [aiOpen, setAiOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<HrmsTab>('dashboard');
   const [employees, setEmployees] = useState<HrmsEmployee[]>([]);
   const [loadingEmployees, setLoadingEmployees] = useState(true);
-  const [leaves, setLeaves] = useState<HrmsLeaveRequest[]>(initial.leaves);
-  const [overrides, setOverrides] = useState<AttendanceOverrides>(initial.overrides);
-  const [punch, setPunch] = useState<PunchState | null>(
-    initial.punch?.date === todayKey ? initial.punch.state : null
-  );
+  const [leaves, setLeaves] = useState<HrmsLeaveRequest[]>([]);
+  const [overrides, setOverrides] = useState<AttendanceOverrides>({});
+
+  const punch = useMemo<PunchState | null>(() => {
+    const self = user?.userId ? employees.find((e) => e.userId === user.userId) : undefined;
+    if (!self) return null;
+    const todayRecord = overrides[`${self.id}|${todayKey}`];
+    if (!todayRecord || todayRecord.inT == null) return null;
+    return {
+      inTime: formatHoursMinutes(todayRecord.inT),
+      ...(todayRecord.out != null ? { outTime: formatHoursMinutes(todayRecord.out) } : {}),
+    };
+  }, [employees, overrides, todayKey, user?.userId]);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoadingEmployees(true);
-    apiClient
-      .getHrmsEmployees(controller.signal)
-      .then((rows) => {
+
+    Promise.all([
+      apiClient.getHrmsEmployees(controller.signal),
+      apiClient.getHrmsAttendance(undefined, controller.signal),
+      apiClient.getHrmsLeaves(controller.signal),
+      apiClient.getHrmsPayrollStatuses(controller.signal),
+    ])
+      .then(([employeeRows, attendanceRows, leaveRows, statusMap]) => {
         setEmployees(
-          rows.map((r) => ({
+          employeeRows.map((r) => ({
             id: r.employeeCode,
             employeeId: r.employeeId,
             userId: r.userId,
@@ -115,10 +132,25 @@ export function HrmsPage() {
             gross: r.gross,
           }))
         );
+
+        const nextOverrides: AttendanceOverrides = {};
+        for (const row of attendanceRows) {
+          nextOverrides[`${row.employeeCode}|${row.date}`] = {
+            st: row.st,
+            inT: row.inT,
+            out: row.out,
+            hrs: row.hrs,
+            late: row.late,
+            manual: row.manual,
+          };
+        }
+        setOverrides(nextOverrides);
+        setLeaves(leaveRows);
+        setPayrollStatuses(statusMap);
       })
       .catch((err: unknown) => {
         if (!isAbortError(err)) {
-          toast.error(err instanceof Error ? err.message : 'Failed to load staff directory.');
+          toast.error(err instanceof Error ? err.message : 'Failed to load HRMS data.');
         }
       })
       .finally(() => {
@@ -130,78 +162,121 @@ export function HrmsPage() {
 
   useEffect(() => {
     try {
-      const payload: StoredHrmsState = {
-        leaves,
-        overrides,
-        payrollStatuses,
-        punch: punch ? { date: todayKey, state: punch } : null,
+      const payload: StoredHrmsConfig = {
+        salaryConfig,
+        customComponents,
       };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage write errors
     }
-  }, [leaves, overrides, payrollStatuses, punch, todayKey]);
+  }, [salaryConfig, customComponents]);
 
-  function handlePunch(action: 'in' | 'out') {
+  async function handlePunch(action: 'in' | 'out') {
+    const self = user?.userId ? employees.find((e) => e.userId === user.userId) : undefined;
+    if (!self) {
+      toast.error('Your account is not linked to an HRMS employee profile.');
+      return;
+    }
+
     const now = new Date();
     const timeLabel = now.toTimeString().slice(0, 5);
     const decimalHours = now.getHours() + now.getMinutes() / 60;
-    const self = employees[0];
+    const existing = overrides[`${self.id}|${todayKey}`];
 
-    if (action === 'in') {
-      setPunch({ inTime: timeLabel });
-      if (self) {
+    try {
+      if (action === 'in') {
+        const saved = await apiClient.upsertHrmsAttendance({
+          employeeCode: self.id,
+          date: todayKey,
+          st: 'P',
+          inT: decimalHours,
+          out: null,
+          hrs: 0,
+        });
         setOverrides((prev) => ({
           ...prev,
-          [`${self.id}|${todayKey}`]: { st: 'P', inT: decimalHours, out: 18, hrs: 9 },
+          [`${saved.employeeCode}|${saved.date}`]: {
+            st: saved.st,
+            inT: saved.inT,
+            out: saved.out,
+            hrs: saved.hrs,
+            late: saved.late,
+            manual: saved.manual,
+          },
+        }));
+      } else {
+        const inDecimal = existing?.inT ?? decimalHours;
+        const hrs = Math.max(0, Math.round((decimalHours - inDecimal) * 100) / 100);
+        const saved = await apiClient.upsertHrmsAttendance({
+          employeeCode: self.id,
+          date: todayKey,
+          st: 'P',
+          inT: inDecimal,
+          out: decimalHours,
+          hrs,
+        });
+        setOverrides((prev) => ({
+          ...prev,
+          [`${saved.employeeCode}|${saved.date}`]: {
+            st: saved.st,
+            inT: saved.inT,
+            out: saved.out,
+            hrs: saved.hrs,
+            late: saved.late,
+            manual: saved.manual,
+          },
         }));
       }
-    } else {
-      setPunch((prev) =>
-        prev ? { ...prev, outTime: timeLabel } : { inTime: timeLabel, outTime: timeLabel }
-      );
+
+      toast.success(`Punched ${action} at ${timeLabel}`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : `Failed to punch ${action}.`);
     }
-
-    toast.success(`Punched ${action} at ${timeLabel}`);
   }
 
-  function handleCreateLeave(payload: Omit<HrmsLeaveRequest, 'id' | 'st'>) {
-    const nextId = leaves.reduce((max, item) => Math.max(max, item.id), 0) + 1;
-    setLeaves((prev) => [...prev, { id: nextId, st: 'Pending', ...payload }]);
-    toast.success('Leave request submitted');
+  async function handleCreateLeave(payload: Omit<HrmsLeaveRequest, 'id' | 'st'>) {
+    try {
+      const created = await apiClient.createHrmsLeave(payload);
+      setLeaves((prev) => [...prev, created]);
+      toast.success('Leave request submitted');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to submit leave request.');
+    }
   }
 
-  function handleLeaveDecision(leaveId: number, approved: boolean) {
+  async function handleLeaveDecision(leaveId: number, approved: boolean) {
     const target = leaves.find((l) => l.id === leaveId);
     if (!target) return;
 
     const employee = employees.find((e) => e.id === target.empId);
-    setLeaves((prev) =>
-      prev.map((l) =>
-        l.id === leaveId ? { ...l, st: approved ? 'Approved' : 'Rejected' } : l
-      )
-    );
+    try {
+      const updated = await apiClient.decideHrmsLeave(leaveId, approved);
+      setLeaves((prev) => prev.map((l) => (l.id === leaveId ? updated : l)));
 
-    if (approved && employee) {
-      const nextOverrides: AttendanceOverrides = {};
-      const start = new Date(`${target.from}T00:00:00`);
-      const end = new Date(`${target.to}T00:00:00`);
+      if (approved && employee) {
+        const nextOverrides: AttendanceOverrides = {};
+        const start = new Date(`${target.from}T00:00:00`);
+        const end = new Date(`${target.to}T00:00:00`);
 
-      for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
-        const keyDate = d.toLocaleDateString('sv');
-        if (dayOfWeek(keyDate) !== 0) {
-          nextOverrides[`${employee.id}|${keyDate}`] = {
-            st: target.type === 'Unpaid' ? 'A' : 'L',
-          };
+        for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+          const keyDate = d.toLocaleDateString('sv');
+          if (dayOfWeek(keyDate) !== 0) {
+            nextOverrides[`${employee.id}|${keyDate}`] = {
+              st: target.type === 'Unpaid' ? 'A' : 'L',
+            };
+          }
         }
+
+        setOverrides((prev) => ({ ...prev, ...nextOverrides }));
       }
 
-      setOverrides((prev) => ({ ...prev, ...nextOverrides }));
+      toast.success(
+        `Leave ${approved ? 'approved' : 'rejected'} for ${employee?.name ?? target.empId}`
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update leave request.');
     }
-
-    toast.success(
-      `Leave ${approved ? 'approved' : 'rejected'} for ${employee?.name ?? target.empId}`
-    );
   }
 
   async function handleSaveEmployee(
@@ -252,7 +327,7 @@ export function HrmsPage() {
     }
   }
 
-  function handleCycleAttendance(empId: string, dateStr: string) {
+  async function handleCycleAttendance(empId: string, dateStr: string) {
     const month = dateStr.slice(0, 7);
     if ((payrollStatuses[month] ?? 'draft') !== 'draft') {
       toast.error('Attendance is locked — unlock payroll to edit');
@@ -263,15 +338,83 @@ export function HrmsPage() {
     if (!employee) return;
 
     const current = getAttendanceRecord(employee, dateStr, overrides).st;
-    const nextMap: Record<string, AttendanceStatus> = { P: 'H', H: 'L', L: 'A', A: 'P' };
-    const next = nextMap[current] ?? 'P';
+    const nextMap: Record<string, Exclude<AttendanceStatus, 'F'>> = {
+      P: 'H',
+      H: 'L',
+      L: 'A',
+      A: 'P',
+    };
+    const next: Exclude<AttendanceStatus, 'F'> = nextMap[current] ?? 'P';
 
-    setOverrides((prev) => ({ ...prev, [`${empId}|${dateStr}`]: { st: next } }));
-    toast.success(`${employee.name} · ${dateStr} → ${next}`);
+    try {
+      const saved = await apiClient.upsertHrmsAttendance({
+        employeeCode: empId,
+        date: dateStr,
+        st: next,
+      });
+      setOverrides((prev) => ({
+        ...prev,
+        [`${saved.employeeCode}|${saved.date}`]: {
+          st: saved.st,
+          inT: saved.inT,
+          out: saved.out,
+          hrs: saved.hrs,
+          late: saved.late,
+          manual: saved.manual,
+        },
+      }));
+      toast.success(`${employee.name} · ${dateStr} → ${saved.st}`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update attendance.');
+    }
   }
 
-  function handleImportOverrides(records: AttendanceOverrides) {
-    setOverrides((prev) => ({ ...prev, ...records }));
+  async function handleImportOverrides(records: AttendanceOverrides) {
+    const payload = Object.entries(records)
+      .filter((entry): entry is [string, AttendanceOverrides[string] & { st: Exclude<AttendanceStatus, 'F'> }] =>
+        entry[1].st !== 'F'
+      )
+      .map(([key, entry]) => {
+        const [employeeCode, date] = key.split('|');
+        return {
+          employeeCode,
+          date,
+          st: entry.st,
+          inT: entry.inT,
+          out: entry.out,
+          hrs: entry.hrs,
+          late: entry.late,
+        };
+      });
+    if (payload.length === 0) return;
+
+    try {
+      const savedRows = await apiClient.bulkUpsertHrmsAttendance(payload);
+      const nextOverrides: AttendanceOverrides = {};
+      for (const row of savedRows) {
+        nextOverrides[`${row.employeeCode}|${row.date}`] = {
+          st: row.st,
+          inT: row.inT,
+          out: row.out,
+          hrs: row.hrs,
+          late: row.late,
+          manual: row.manual,
+        };
+      }
+      setOverrides((prev) => ({ ...prev, ...nextOverrides }));
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save attendance records.');
+    }
+  }
+
+  async function handleSetPayrollStatus(month: string, status: PayrollStatus) {
+    try {
+      await apiClient.updateHrmsPayrollStatus(month, status);
+      setPayrollStatuses((prev) => ({ ...prev, [month]: status }));
+      toast.success(`Payroll status updated to ${status}`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update payroll status.');
+    }
   }
 
   return (
@@ -300,14 +443,6 @@ export function HrmsPage() {
             </button>
           );
         })}
-        <button
-          type="button"
-          onClick={() => setAiOpen(true)}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-tint)] px-3.5 py-1.5 text-xs font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-tint-hover)]"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          HR Assistant
-        </button>
       </div>
 
       {activeTab === 'dashboard' && (
@@ -318,7 +453,7 @@ export function HrmsPage() {
           payMonth={payMonth}
           payrollStatuses={payrollStatuses}
           punch={punch}
-          onPunch={handlePunch}
+          onPunch={(action) => void handlePunch(action)}
           onOpenPayroll={() => setActiveTab('payroll')}
         />
       )}
@@ -327,8 +462,8 @@ export function HrmsPage() {
         <HrmsLeaveTab
           employees={employees}
           leaves={leaves}
-          onCreateLeave={handleCreateLeave}
-          onDecision={handleLeaveDecision}
+          onCreateLeave={(payload) => void handleCreateLeave(payload)}
+          onDecision={(leaveId, approved) => void handleLeaveDecision(leaveId, approved)}
         />
       )}
 
@@ -348,8 +483,8 @@ export function HrmsPage() {
           overrides={overrides}
           payrollStatuses={payrollStatuses}
           salaryConfig={salaryConfig}
-          onCycleAttendance={handleCycleAttendance}
-          onImportOverrides={handleImportOverrides}
+          onCycleAttendance={(empId, dateStr) => void handleCycleAttendance(empId, dateStr)}
+          onImportOverrides={(records) => void handleImportOverrides(records)}
         />
       )}
 
@@ -364,10 +499,7 @@ export function HrmsPage() {
           customComponents={customComponents}
           overrides={overrides}
           onChangePayMonth={setPayMonth}
-          onSetPayrollStatus={(m, st) => {
-            setPayrollStatuses((prev) => ({ ...prev, [m]: st }));
-            toast.success(`Payroll status updated to ${st}`);
-          }}
+          onSetPayrollStatus={(m, st) => void handleSetPayrollStatus(m, st)}
         />
       )}
 
@@ -396,45 +528,6 @@ export function HrmsPage() {
           }}
         />
       )}
-
-      <HrmsAiAssistant
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        employees={employees}
-        leaves={leaves}
-        payMonth={payMonth}
-        todayKey={todayKey}
-        overrides={overrides}
-        salaryConfig={salaryConfig}
-        customComponents={customComponents}
-        onOpenBulkModal={() => setBulkOpen(true)}
-        onApplyRosterOverrides={(patch) =>
-          setOverrides((prev) => ({ ...prev, ...patch }))
-        }
-        onExecuteAction={(action: LocalAiAction) => {
-          if (action.type === 'APPROVE_LEAVES') {
-            leaves.forEach((l) => {
-              if (
-                l.st === 'Pending' &&
-                (!action.filterType || l.type.toLowerCase() === action.filterType.toLowerCase())
-              ) {
-                handleLeaveDecision(l.id, true);
-              }
-            });
-          } else if (action.type === 'MARK_ATTENDANCE') {
-            setOverrides((prev) => ({
-              ...prev,
-              [`${action.employeeId}|${todayKey}`]: { st: action.status },
-            }));
-          } else if (action.type === 'UPDATE_CONFIG') {
-            setSalaryConfig((prev) => ({ ...prev, ...action.patch }));
-          } else if (action.type === 'ADD_COMPONENT') {
-            setCustomComponents((prev) => [...prev, action.component]);
-          } else if (action.type === 'NAVIGATE') {
-            setActiveTab(action.tab);
-          }
-        }}
-      />
 
       <HrmsBulkDataModal
         open={bulkOpen}

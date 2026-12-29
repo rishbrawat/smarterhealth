@@ -1,6 +1,8 @@
+using System.Globalization;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SmarterHealth.Application.Abstractions;
+using SmarterHealth.Application.Abstractions.Hrms;
 using SmarterHealth.Application.Common.DTOs;
 using SmarterHealth.Domain.Common;
 using SmarterHealth.Domain.Entities;
@@ -13,6 +15,7 @@ namespace SmarterHealth.Application.Features.Auth;
 /// </summary>
 public sealed class RegisterUserCommandHandler(
     IApplicationWriteDbContext writeDb,
+    IHrmsEmployeeRepository hrmsEmployees,
     IPasswordHasher passwordHasher,
     IJwtTokenGenerator tokenGenerator,
     IRefreshTokenService refreshTokenService)
@@ -45,39 +48,20 @@ public sealed class RegisterUserCommandHandler(
         writeDb.Users.Add(user);
         writeDb.RefreshTokens.Add(refreshToken);
 
-        if (!string.Equals(role.RoleName, UserRoles.Patient, StringComparison.OrdinalIgnoreCase))
-        {
-            var deptName = string.IsNullOrWhiteSpace(request.Department)
-                ? (role.RoleName == UserRoles.Doctor ? "Medical" : "Admin")
-                : request.Department.Trim();
-
-            var department = await writeDb.HrmsDepartments
-                .FirstOrDefaultAsync(d => d.DepartmentName == deptName, ct);
-
-            if (department is null)
-            {
-                department = HrmsDepartment.Create(deptName);
-                writeDb.HrmsDepartments.Add(department);
-                await writeDb.SaveChangesAsync(ct);
-            }
-
-            var nextCode = $"E{101 + await writeDb.HrmsEmployees.CountAsync(ct)}";
-            var staffProfile = HrmsEmployee.Create(
-                nextCode,
-                user.FullName,
-                department.DepartmentId,
-                role.RoleName,
-                "Day",
-                30000m,
-                user.UserId);
-
-            writeDb.HrmsEmployees.Add(staffProfile);
-        }
-
         writeDb.AuditLogs.Add(AuditLog.Create(
             user.UserId, "USER_REGISTER", "Users", user.UserId.ToString(), $"Registered {role.RoleName} account"));
 
         await writeDb.SaveChangesAsync(ct);
+
+        if (!string.Equals(role.RoleName, UserRoles.Patient, StringComparison.OrdinalIgnoreCase))
+        {
+            await hrmsEmployees.EnsureStaffEmployeeForUserAsync(
+                user.UserId,
+                user.FullName,
+                role.RoleName,
+                request.Department,
+                ct);
+        }
 
         var dto = new AuthenticatedUserDto(user.UserId, user.FullName, user.Email, role.RoleName, user.Department, user.CreatedAt);
         var (accessToken, accessExpiresAtUtc) = tokenGenerator.GenerateToken(dto);

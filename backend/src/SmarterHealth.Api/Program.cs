@@ -97,7 +97,7 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "SmarterHealth API",
         Version = "v1",
-        Description = ".NET 8 LTS Clean Architecture + MediatR CQRS + EF Core 8 (SQL Server)"
+        Description = ".NET 10 LTS Clean Architecture + MediatR CQRS + EF Core 10 (SQL Server)"
     });
 
     foreach (var xmlFile in Directory.GetFiles(AppContext.BaseDirectory, "SmarterHealth.*.xml"))
@@ -272,6 +272,37 @@ if (app.Environment.IsDevelopment())
                 Status NVARCHAR(16) NOT NULL DEFAULT 'draft',
                 UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
             );
+        END
+
+        IF OBJECT_ID('dbo.CopilotConversations', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.CopilotConversations (
+                ConversationId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+                UserId UNIQUEIDENTIFIER NOT NULL REFERENCES dbo.Users(UserId) ON DELETE CASCADE,
+                UserRole NVARCHAR(50) NOT NULL,
+                Title NVARCHAR(120) NOT NULL,
+                ActiveSection NVARCHAR(64) NULL,
+                IsArchived BIT NOT NULL DEFAULT 0,
+                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+            );
+            CREATE INDEX IX_CopilotConversations_User_Role_UpdatedAt
+                ON dbo.CopilotConversations (UserId, UserRole, UpdatedAt DESC);
+        END
+
+        IF OBJECT_ID('dbo.CopilotMessages', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.CopilotMessages (
+                MessageId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+                ConversationId UNIQUEIDENTIFIER NOT NULL REFERENCES dbo.CopilotConversations(ConversationId) ON DELETE CASCADE,
+                SenderRole NVARCHAR(16) NOT NULL,
+                Content NVARCHAR(MAX) NOT NULL,
+                AttachmentName NVARCHAR(255) NULL,
+                PayloadJson NVARCHAR(MAX) NULL,
+                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+            );
+            CREATE INDEX IX_CopilotMessages_Conversation_CreatedAt
+                ON dbo.CopilotMessages (ConversationId, CreatedAt ASC);
         END
         """);
 }

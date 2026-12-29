@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileCheck2,
+  Keyboard,
   LayoutDashboard,
   Monitor,
   Moon,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { apiClient, isAbortError } from '../../shared/api/apiClient';
 import { useTheme } from '../../shared/theme/ThemeContext';
+import { KeyboardShortcutsModal, openKeyboardShortcuts } from './KeyboardShortcutsModal';
 import type {
   AppSection,
   AuthUser,
@@ -119,7 +121,17 @@ export function CommandPalette({
   }, [open, query, canLookupRecords]);
 
   const items = useMemo<CommandActionItem[]>(() => {
-    const base: CommandActionItem[] = [];
+    const base: CommandActionItem[] = [
+      {
+        id: 'nav-scopilot',
+        group: 'Navigation',
+        label: 'Scopilot AI',
+        subtitle: 'Ask clinical, billing, and operational questions',
+        keywords: 'scopilot ai assistant chat copilot ask',
+        icon: Sparkles,
+        onSelect: () => onNavigate('scopilot'),
+      },
+    ];
 
     if (canManagePatients) {
       base.push(
@@ -221,6 +233,15 @@ export function CommandPalette({
         keywords: 'sidebar collapse expand rail layout',
         icon: PanelLeft,
         onSelect: onToggleDesktopSidebar,
+      },
+      {
+        id: 'ui-shortcuts',
+        group: 'Appearance',
+        label: 'Keyboard Shortcuts',
+        subtitle: 'View available keyboard shortcuts',
+        keywords: 'keyboard shortcuts help hotkeys keybindings ?',
+        icon: Keyboard,
+        onSelect: () => openKeyboardShortcuts(),
       },
       {
         id: 'theme-light',
@@ -325,12 +346,13 @@ export function CommandPalette({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, items, activeIndex, onClose]);
 
-  if (!open) return null;
-
   const groups = Array.from(new Set(items.map((i) => i.group)));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 no-print">
+    <>
+      <KeyboardShortcutsModal />
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 no-print">
       <div
         className="fixed inset-0 bg-[var(--scrim)]"
         onClick={onClose}
@@ -417,10 +439,12 @@ export function CommandPalette({
         </div>
 
         <div className="px-4 py-2.5 border-t border-[var(--rule)] bg-[var(--surface-subtle)]/60 flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
-          <span>↑↓ Navigate · Enter Select</span>
+          <span>↑↓ Navigate · Enter Select · ? Shortcuts</span>
           <span className="font-mono">Cmd/Ctrl + K</span>
         </div>
       </div>
     </div>
+      )}
+    </>
   );
 }

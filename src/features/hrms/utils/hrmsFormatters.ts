@@ -1,5 +1,15 @@
+export function formatUsd(amount: number): string {
+  const rounded = Math.round(amount) || 0;
+  return '$' + rounded.toLocaleString('en-US');
+}
+
+export function roundMoney(value: number): number {
+  const rounded = Math.round((value + Number.EPSILON) * 100) / 100;
+  return rounded === 0 ? 0 : rounded;
+}
+
 export function formatInr(amount: number): string {
-  return '₹' + Math.round(amount).toLocaleString('en-IN');
+  return formatUsd(amount);
 }
 
 export function daysInMonth(month: string): number {
@@ -16,7 +26,7 @@ export function dayOfWeek(dateStr: string): number {
 }
 
 export function formatMonthLabel(month: string): string {
-  return new Date(`${month}-01T00:00:00`).toLocaleString('en-IN', {
+  return new Date(`${month}-01T00:00:00`).toLocaleString('en-US', {
     month: 'long',
     year: 'numeric',
   });

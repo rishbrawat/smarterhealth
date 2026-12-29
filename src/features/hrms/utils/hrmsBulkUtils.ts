@@ -41,7 +41,7 @@ function normalizeShift(raw?: string): ShiftType {
 
 function parseGross(raw?: string | number): number {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
-  const cleaned = String(raw ?? '').replace(/[₹,\s]|rs\.?/gi, '');
+  const cleaned = String(raw ?? '').replace(/[$,\s]|usd/gi, '');
   const kMatch = cleaned.match(/^(\d+(?:\.\d+)?)k$/i);
   if (kMatch) return Math.round(Number(kMatch[1]) * 1000);
   const num = Number(cleaned);
@@ -126,8 +126,8 @@ export function exportEmployeesData(
     return enriched
       .map(({ e, pay }) =>
         pay
-          ? `${e.id} | ${e.name} | ${e.dept} | ${e.role} | ${e.shift} | Gross ₹${e.gross} | Net ₹${Math.round(pay.netPay)}`
-          : `${e.id} | ${e.name} | ${e.dept} | ${e.role} | ${e.shift} | ₹${e.gross}`
+          ? `${e.id} | ${e.name} | ${e.dept} | ${e.role} | ${e.shift} | Gross $${e.gross} | Net $${Math.round(pay.netPay)}`
+          : `${e.id} | ${e.name} | ${e.dept} | ${e.role} | ${e.shift} | $${e.gross}`
       )
       .join('\n');
   }
@@ -291,7 +291,7 @@ export function parseBulkStaffInput(rawInput: string): BulkEmployeeDraft[] {
       dept: normalizeDept(deptMatch),
       role: roleMatch?.[1]?.trim() || 'Staff',
       shift: normalizeShift(line),
-      gross: gross || 35000,
+      gross: gross || 6500,
       sourceLine: idx + 1,
       issue: !cleanName ? 'Could not detect name' : undefined,
     };

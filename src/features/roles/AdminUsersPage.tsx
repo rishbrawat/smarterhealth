@@ -3,7 +3,9 @@ import { RefreshCw } from 'lucide-react';
 import { apiClient, isAbortError } from '../../shared/api/apiClient';
 import type { AuthUser } from '../../shared/types/healthcare';
 import { AlertBanner, EmptyLedger, PageHeader } from '../../shared/ui/Primitives';
-import { formatEditorialDate, ROLE_LABELS } from '../../shared/utils/formatters';
+import { AvatarChip } from '../../shared/ui/AvatarChip';
+import { RoleBadge } from '../../shared/ui/RoleBadge';
+import { formatEditorialDate } from '../../shared/utils/formatters';
 
 export function AdminUsersPage() {
   const [users, setUsers] = useState<AuthUser[]>([]);
@@ -66,10 +68,10 @@ export function AdminUsersPage() {
             description="Accounts created through the registration flow will appear here with their assigned clinical role."
           />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[68vh]">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)]/70 text-[11px] font-medium text-[var(--ink-muted)]">
+              <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)] backdrop-blur-xs">
+                <tr className="border-b border-[var(--rule)] text-[11px] font-medium text-[var(--ink-muted)]">
                   <th className="py-3 px-5">Full Name</th>
                   <th className="py-3 px-4">Role</th>
                   <th className="py-3 px-4">Department</th>
@@ -83,9 +85,14 @@ export function AdminUsersPage() {
                     key={u.userId}
                     className="hover:bg-[var(--surface-hover)] transition-colors"
                   >
-                    <td className="py-3.5 px-5 font-medium text-[var(--ink)]">{u.fullName}</td>
-                    <td className="py-3.5 px-4 text-xs font-medium text-[var(--accent)]">
-                      {ROLE_LABELS[u.role]}
+                    <td className="py-3.5 px-5 font-medium text-[var(--ink)]">
+                      <div className="flex items-center gap-2.5">
+                        <AvatarChip name={u.fullName} size="xs" />
+                        <span>{u.fullName}</span>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <RoleBadge role={u.role} compact />
                     </td>
                     <td className="py-3.5 px-4 text-xs text-[var(--ink-secondary)]">
                       {u.department ?? '—'}

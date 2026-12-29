@@ -9,6 +9,7 @@ import {
   PanelLeftOpen,
   Search,
   Shield,
+  Sparkles,
   Stethoscope,
   UserCheck,
   UserPlus,
@@ -17,7 +18,8 @@ import {
 } from 'lucide-react';
 import { ThemeModeSwitcher } from '../../shared/theme/ThemeContext';
 import type { AppSection, AuthUser, UserRole } from '../../shared/types/healthcare';
-import { ROLE_LABELS } from '../../shared/utils/formatters';
+import { RoleBadge } from '../../shared/ui/RoleBadge';
+import { OfflineBanner } from '../../shared/ui/OfflineBanner';
 
 interface NavItem {
   id: AppSection;
@@ -37,6 +39,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'admin-users', label: 'Staff & Role Access', icon: Shield, roles: ['Admin'] },
   { id: 'hrms', label: 'HRMS & Payroll', icon: BriefcaseBusiness, roles: ['Admin'] },
   { id: 'patient-portal', label: 'My Health Profile', icon: UserCheck, roles: ['Patient'] },
+  { id: 'scopilot', label: 'Scopilot AI', icon: Sparkles, roles: ['FrontDesk', 'Admin', 'Doctor', 'Patient'] },
 ];
 
 const BREADCRUMB_TITLES: Record<AppSection, string> = {
@@ -48,6 +51,7 @@ const BREADCRUMB_TITLES: Record<AppSection, string> = {
   hrms: 'HRMS & Payroll',
   'doctor-panel': 'Clinical Overview',
   'patient-portal': 'My Health Profile',
+  scopilot: 'Scopilot AI',
 };
 
 interface AppShellProps {
@@ -56,6 +60,7 @@ interface AppShellProps {
   onSelectSection: (section: AppSection) => void;
   onLogout: () => void;
   onOpenCommandPalette: () => void;
+  onOpenAiCopilot?: () => void;
   registerSidebarToggle?: (toggleFn: () => void) => void;
   primaryAction?: { label: string; onClick: () => void };
   children: ReactNode;
@@ -67,6 +72,7 @@ export function AppShell({
   onSelectSection,
   onLogout,
   onOpenCommandPalette,
+  onOpenAiCopilot,
   registerSidebarToggle,
   primaryAction,
   children,
@@ -152,13 +158,17 @@ export function AppShell({
       </nav>
 
       <div className="p-5 border-t border-[var(--rule)] space-y-3.5">
-        <div>
+        <div className="space-y-1.5">
           <div className="text-sm font-medium text-[var(--ink)] truncate">{user.fullName}</div>
-          <div className="mt-0.5 text-xs text-[var(--ink-secondary)] truncate">
-            {ROLE_LABELS[user.role]}
-            {user.department ? ` · ${user.department}` : ''}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <RoleBadge role={user.role} compact />
+            {user.department && (
+              <span className="text-[11px] text-[var(--ink-muted)] truncate">
+                {user.department}
+              </span>
+            )}
           </div>
-          <div className="mt-0.5 text-xs text-[var(--ink-muted)] truncate">{user.email}</div>
+          <div className="text-xs text-[var(--ink-muted)] truncate">{user.email}</div>
         </div>
         <button
           type="button"
@@ -233,8 +243,8 @@ export function AppShell({
               </button>
             )}
             <div className="flex items-center gap-2 text-[13px] min-w-0">
-              <span className="text-[var(--ink-muted)] whitespace-nowrap hidden sm:inline">
-                {ROLE_LABELS[user.role]}
+              <span className="hidden sm:inline-flex">
+                <RoleBadge role={user.role} compact />
               </span>
               <span className="text-[var(--rule-strong)] hidden sm:inline" aria-hidden="true">
                 /
@@ -257,6 +267,19 @@ export function AppShell({
               <kbd className="hidden sm:inline font-mono text-[10px] opacity-80">⌘K</kbd>
             </button>
 
+            {onOpenAiCopilot && (
+              <button
+                type="button"
+                onClick={onOpenAiCopilot}
+                aria-label="Open Scopilot"
+                className="inline-flex items-center gap-1.5 h-9 px-3 text-xs font-medium text-[var(--accent)] bg-[var(--accent-tint)] border border-[var(--accent-border)] hover:opacity-90 rounded-sm transition-opacity whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Scopilot</span>
+                <kbd className="hidden lg:inline font-mono text-[10px] opacity-75">⌘J</kbd>
+              </button>
+            )}
+
             <ThemeModeSwitcher />
 
             {primaryAction && (
@@ -271,7 +294,15 @@ export function AppShell({
           </div>
         </header>
 
-        <main className="flex-1 px-4 sm:px-8 lg:px-10 py-7 sm:py-9 max-w-[1380px] w-full mx-auto">
+        <OfflineBanner />
+
+        <main
+          className={
+            activeSection === 'scopilot'
+              ? 'flex-1 w-full min-w-0'
+              : 'flex-1 px-4 sm:px-8 lg:px-10 py-7 sm:py-9 max-w-[1380px] w-full mx-auto'
+          }
+        >
           {children}
         </main>
       </div>
