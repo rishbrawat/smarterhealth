@@ -30,4 +30,10 @@ public interface IApplicationReadDbContext
 
     /// <summary>Gets a non-tracking queryable view of Scopilot messages.</summary>
     IQueryable<CopilotMessage> CopilotMessages { get; }
+
+    /// <summary>Gets a non-tracking queryable view of Scopilot action audit entries.</summary>
+    IQueryable<CopilotActionAudit> CopilotActionAudits { get; }
+
+    /// <summary>Gets a non-tracking queryable view of Scopilot cross-chat memory items.</summary>
+    IQueryable<CopilotMemory> CopilotMemories { get; }
 }

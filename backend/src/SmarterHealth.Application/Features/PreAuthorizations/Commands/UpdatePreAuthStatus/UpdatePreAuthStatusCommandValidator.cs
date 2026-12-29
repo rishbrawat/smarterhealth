@@ -13,7 +13,15 @@ public sealed class UpdatePreAuthStatusCommandValidator : AbstractValidator<Upda
     {
         RuleFor(x => x.PreAuthId).NotEmpty();
         RuleFor(x => x.Status).Must(PreAuthStatuses.All.Contains).WithMessage("Invalid pre-authorization status.");
-        RuleFor(x => x.PayerAuthorizationCode).MaximumLength(100);
-        RuleFor(x => x.ReviewerNotes).MaximumLength(1000);
+        RuleFor(x => x.PayerAuthorizationCode)
+            .MaximumLength(100)
+            .NotEmpty()
+            .When(x => x.Status == PreAuthStatuses.Approved)
+            .WithMessage("Payer authorization code is required when approving a pre-authorization.");
+        RuleFor(x => x.ReviewerNotes)
+            .MaximumLength(1000)
+            .NotEmpty()
+            .When(x => x.Status is PreAuthStatuses.Denied or PreAuthStatuses.MoreInfoRequired)
+            .WithMessage("Reviewer notes are required when denying a pre-authorization or requesting more information.");
     }
 }

@@ -21,6 +21,7 @@ import {
   SortableHeader,
 } from '../../shared/ui/Primitives';
 import { downloadCsv, fetchAllPages, type CsvColumn } from '../../shared/utils/csvExport';
+import { useDataChanged } from '../../shared/utils/dataEvents';
 import {
   formatEditorialDate,
   preAuthStatusInk,
@@ -152,6 +153,10 @@ export function PreAuthorizationPage({
       controller.abort();
     };
   }, [loadData]);
+
+  useDataChanged(['preauths'], () => {
+    void loadData();
+  });
 
   function handleSort(field: PreAuthSortField) {
     setPage(1);

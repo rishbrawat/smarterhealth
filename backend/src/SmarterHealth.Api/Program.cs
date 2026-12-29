@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
@@ -9,6 +10,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
+using Serilog.Events;
+using Serilog.Formatting;
+using Serilog.Formatting.Display;
 using SmarterHealth.Api.Common;
 using SmarterHealth.Application;
 using SmarterHealth.Application.Abstractions;
@@ -17,9 +21,12 @@ using SmarterHealth.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+
 builder.Host.UseSerilog((context, cfg) =>
-    cfg.ReadFrom.Configuration(context.Configuration)
-       .WriteTo.Console());
+    cfg.MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Warning)
+       .ReadFrom.Configuration(context.Configuration)
+       .WriteTo.Console(new RedactingTextFormatter()));
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
@@ -90,67 +97,100 @@ builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 
 builder.Services.AddControllers();
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(options =>
+if (builder.Environment.IsDevelopment())
 {
-    options.SwaggerDoc("v1", new OpenApiInfo
+    builder.Services.AddEndpointsApiExplorer();
+    builder.Services.AddSwaggerGen(options =>
     {
-        Title = "SmarterHealth API",
-        Version = "v1",
-        Description = ".NET 10 LTS Clean Architecture + MediatR CQRS + EF Core 10 (SQL Server)"
-    });
-
-    foreach (var xmlFile in Directory.GetFiles(AppContext.BaseDirectory, "SmarterHealth.*.xml"))
-    {
-        options.IncludeXmlComments(xmlFile, includeControllerXmlComments: true);
-    }
-
-    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
-    {
-        Name = "Authorization",
-        Type = SecuritySchemeType.Http,
-        Scheme = "bearer",
-        BearerFormat = "JWT",
-        In = ParameterLocation.Header
-    });
-    options.AddSecurityRequirement(new OpenApiSecurityRequirement
-    {
+        options.SwaggerDoc("v1", new OpenApiInfo
         {
-            new OpenApiSecurityScheme
-            {
-                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
-            },
-            Array.Empty<string>()
-        }
-    });
-});
+            Title = "SmarterHealth API",
+            Version = "v1",
+            Description = ".NET 10 LTS Clean Architecture + MediatR CQRS + EF Core 10 (SQL Server)"
+        });
 
-var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-    ?? new[] { "http://localhost:3000", "http://localhost:5173" };
+        foreach (var xmlFile in Directory.GetFiles(AppContext.BaseDirectory, "SmarterHealth.*.xml"))
+        {
+            options.IncludeXmlComments(xmlFile, includeControllerXmlComments: true);
+        }
+
+        options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+        {
+            Name = "Authorization",
+            Type = SecuritySchemeType.Http,
+            Scheme = "bearer",
+            BearerFormat = "JWT",
+            In = ParameterLocation.Header
+        });
+        options.AddSecurityRequirement(new OpenApiSecurityRequirement
+        {
+            {
+                new OpenApiSecurityScheme
+                {
+                    Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+                },
+                Array.Empty<string>()
+            }
+        });
+    });
+}
+
+var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+var allowedOrigins = configuredOrigins
+    .Where(static origin => !string.IsNullOrWhiteSpace(origin))
+    .Select(static origin => origin.Trim().TrimEnd('/'))
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+
+if (allowedOrigins.Any(static origin => origin == "*"))
+{
+    throw new InvalidOperationException(
+        "Cors:AllowedOrigins cannot contain wildcard '*' when AllowCredentials is enabled.");
+}
+
+if (allowedOrigins.Length == 0)
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        allowedOrigins = ["http://localhost:3000", "http://localhost:5173"];
+    }
+    else
+    {
+        throw new InvalidOperationException(
+            "Configure Cors:AllowedOrigins with explicit origin URLs outside Development.");
+    }
+}
 
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("SmarterHealthCors", policy =>
         policy.WithOrigins(allowedOrigins)
-              .AllowAnyHeader()
-              .AllowAnyMethod()
+              .WithHeaders("Authorization", "Content-Type", "Accept", "X-Requested-With")
+              .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+              .WithExposedHeaders("Content-Disposition", "X-Export-Row-Count")
               .AllowCredentials());
 });
 
+const string devFallbackSigningKey = "smarterhealth-development-only-signing-key-change-me-0123456789";
 var signingKey = builder.Configuration["Jwt:SigningKey"];
-if (string.IsNullOrWhiteSpace(signingKey) || signingKey.Length < 32)
+var isDevFallbackKey = string.Equals(signingKey, devFallbackSigningKey, StringComparison.Ordinal);
+if (string.IsNullOrWhiteSpace(signingKey) ||
+    signingKey.Length < 32 ||
+    (!builder.Environment.IsDevelopment() && isDevFallbackKey))
 {
     if (builder.Environment.IsDevelopment())
     {
         // Local development fallback so the API can boot without user-secrets being set up.
-        
-        signingKey = "smarterhealth-development-only-signing-key-change-me-0123456789";
+        signingKey = devFallbackSigningKey;
+        builder.Configuration["Jwt:SigningKey"] = signingKey;
         Console.Error.WriteLine(
-            "WARNING: Jwt:SigningKey is not configured. Using the Development-only fallback signing key.");
+            "WARNING: Jwt:SigningKey is not configured. Using the Development-only fallback signing key. " +
+            "Set Jwt:SigningKey via `dotnet user-secrets` or environment variables.");
     }
     else
     {
-        throw new InvalidOperationException("Configure Jwt:SigningKey (minimum 32 characters) via user-secrets or environment variables.");
+        throw new InvalidOperationException(
+            "Configure a strong non-default Jwt:SigningKey (minimum 32 characters) via environment variables or a secret store.");
     }
 }
 
@@ -158,6 +198,7 @@ builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidateIssuer = true,
@@ -187,6 +228,21 @@ if (app.Environment.IsDevelopment())
 else
 {
     app.UseHsts();
+
+    var connectionString = app.Configuration.GetConnectionString("DefaultConnection") ?? string.Empty;
+    if (Regex.IsMatch(connectionString, @"\b(?:TrustServerCertificate\s*=\s*True|Encrypt\s*=\s*False)\b", RegexOptions.IgnoreCase))
+    {
+        app.Logger.LogWarning(
+            "DefaultConnection disables SQL Server TLS certificate validation (TrustServerCertificate=True or Encrypt=False). " +
+            "Set Encrypt=True;TrustServerCertificate=False with a valid certificate outside Development.");
+    }
+
+    var allowedHosts = app.Configuration["AllowedHosts"];
+    if (string.IsNullOrWhiteSpace(allowedHosts) || allowedHosts.Trim() == "*")
+    {
+        app.Logger.LogWarning(
+            "AllowedHosts is set to '*' or empty outside Development. Restrict AllowedHosts to your API hostname(s).");
+    }
 }
 
 // The local SPA/dev client calls the API over plain HTTP, so only enforce the
@@ -304,6 +360,46 @@ if (app.Environment.IsDevelopment())
             CREATE INDEX IX_CopilotMessages_Conversation_CreatedAt
                 ON dbo.CopilotMessages (ConversationId, CreatedAt ASC);
         END
+
+        IF OBJECT_ID('dbo.CopilotActionAudits', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.CopilotActionAudits (
+                AuditId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+                UserId UNIQUEIDENTIFIER NOT NULL REFERENCES dbo.Users(UserId),
+                UserRole NVARCHAR(50) NOT NULL,
+                EffectiveRole NVARCHAR(50) NOT NULL,
+                ConversationId UNIQUEIDENTIFIER NULL,
+                MessageId UNIQUEIDENTIFIER NULL,
+                ActionType NVARCHAR(80) NOT NULL,
+                TargetId NVARCHAR(120) NULL,
+                Summary NVARCHAR(400) NOT NULL,
+                PayloadJson NVARCHAR(MAX) NOT NULL,
+                Status NVARCHAR(24) NOT NULL CHECK (Status IN ('Proposed', 'Executed', 'Cancelled', 'Failed')),
+                ResultJson NVARCHAR(MAX) NULL,
+                ErrorMessage NVARCHAR(1000) NULL,
+                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                ResolvedAt DATETIME2 NULL
+            );
+            CREATE INDEX IX_CopilotActionAudits_User_CreatedAt
+                ON dbo.CopilotActionAudits (UserId, CreatedAt DESC);
+        END
+
+        IF OBJECT_ID('dbo.CopilotMemories', 'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.CopilotMemories (
+                MemoryId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+                UserId UNIQUEIDENTIFIER NOT NULL REFERENCES dbo.Users(UserId) ON DELETE CASCADE,
+                UserRole NVARCHAR(50) NOT NULL,
+                Category NVARCHAR(32) NOT NULL CHECK (Category IN ('preference', 'fact', 'workflow', 'note')),
+                Content NVARCHAR(1000) NOT NULL,
+                SourceConversationId UNIQUEIDENTIFIER NULL,
+                IsActive BIT NOT NULL DEFAULT 1,
+                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+                UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+            );
+            CREATE INDEX IX_CopilotMemories_User_Role_IsActive
+                ON dbo.CopilotMemories (UserId, UserRole, IsActive);
+        END
         """);
 }
 
@@ -311,3 +407,43 @@ app.MapHealthChecks("/health");
 app.MapControllers();
 
 app.Run();
+
+file sealed class RedactingTextFormatter : ITextFormatter
+{
+    private const string OutputTemplate = "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}";
+
+    private static readonly Regex ApiKeyRegex = new(
+        @"(?<![0-9A-Za-z])(?:AIza|AQ\.)[0-9A-Za-z_\-]{20,}",
+        RegexOptions.Compiled);
+
+    private static readonly Regex ConnectionPasswordRegex = new(
+        @"((?:Password|Pwd)\s*=\s*)([^;""\r\n]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex BearerTokenRegex = new(
+        @"(Bearer\s+)[A-Za-z0-9\-._~+/]{20,}=*",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex GoogleKeyHeaderRegex = new(
+        @"(x-goog-api-key\s*[:=]\s*)([^\s,;'" + "\"" + @"}\]]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex SigningKeyRegex = new(
+        @"(""?SigningKey""?\s*[:=]\s*""?)([^"",\r\n;}\s]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private readonly MessageTemplateTextFormatter _inner = new(OutputTemplate);
+
+    public void Format(LogEvent logEvent, TextWriter output)
+    {
+        using var buffer = new StringWriter();
+        _inner.Format(logEvent, buffer);
+        var text = buffer.ToString();
+        text = ApiKeyRegex.Replace(text, "[REDACTED_API_KEY]");
+        text = ConnectionPasswordRegex.Replace(text, "$1[REDACTED]");
+        text = BearerTokenRegex.Replace(text, "$1[REDACTED]");
+        text = GoogleKeyHeaderRegex.Replace(text, "$1[REDACTED]");
+        text = SigningKeyRegex.Replace(text, "$1[REDACTED]");
+        output.Write(text);
+    }
+}

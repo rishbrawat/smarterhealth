@@ -6,6 +6,7 @@ import { AlertBanner, EmptyLedger, PageHeader } from '../../shared/ui/Primitives
 import { AvatarChip } from '../../shared/ui/AvatarChip';
 import { RoleBadge } from '../../shared/ui/RoleBadge';
 import { formatEditorialDate } from '../../shared/utils/formatters';
+import { useDataChanged } from '../../shared/utils/dataEvents';
 
 export function AdminUsersPage() {
   const [users, setUsers] = useState<AuthUser[]>([]);
@@ -34,6 +35,10 @@ export function AdminUsersPage() {
     void loadUsers(controller.signal);
     return () => controller.abort();
   }, [loadUsers]);
+
+  useDataChanged(['users'], () => {
+    void loadUsers();
+  });
 
   return (
     <div className="space-y-6">

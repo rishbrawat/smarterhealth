@@ -21,6 +21,9 @@ interface HrmsSalarySetupTabProps {
   onRemoveCustomComponent: (index: number) => void;
 }
 
+const MAX_CURRENCY_AMOUNT = 10_000_000;
+const MAX_COMPONENT_NAME_LENGTH = 80;
+
 export function HrmsSalarySetupTab({
   employees,
   payMonth,
@@ -37,6 +40,8 @@ export function HrmsSalarySetupTab({
   const [compType, setCompType] = useState<'E' | 'D'>('E');
   const [compMode, setCompMode] = useState<'fix' | 'pct'>('fix');
   const [compVal, setCompVal] = useState('');
+  const [earningsError, setEarningsError] = useState<string | null>(null);
+  const [compError, setCompError] = useState<string | null>(null);
 
   const specialPct = Number((100 - salaryConfig.basic - salaryConfig.hra).toFixed(2));
 
@@ -53,10 +58,38 @@ export function HrmsSalarySetupTab({
   }, [previewEmployee, payMonth, overrides, salaryConfig, customComponents]);
 
   const handleAddComponent = () => {
+    const name = compName.trim();
+    if (!name) {
+      setCompError('Component name is required.');
+      return;
+    }
+    if (name.length > MAX_COMPONENT_NAME_LENGTH) {
+      setCompError(`Component name must be ${MAX_COMPONENT_NAME_LENGTH} characters or fewer.`);
+      return;
+    }
+    const isDuplicate = customComponents.some(
+      (c) => c.name.trim().toLowerCase() === name.toLowerCase()
+    );
+    if (isDuplicate) {
+      setCompError(`A component named "${name}" already exists.`);
+      return;
+    }
     const val = Number(compVal);
-    if (!compName.trim() || !(val > 0)) return;
+    if (!compVal.trim() || !Number.isFinite(val) || val <= 0) {
+      setCompError('Value must be a positive number greater than 0.');
+      return;
+    }
+    if (compMode === 'pct' && val > 100) {
+      setCompError('Percentage value cannot exceed 100%.');
+      return;
+    }
+    if (compMode === 'fix' && val > MAX_CURRENCY_AMOUNT) {
+      setCompError(`Fixed value cannot exceed ${formatInr(MAX_CURRENCY_AMOUNT)}.`);
+      return;
+    }
+    setCompError(null);
     onAddCustomComponent({
-      name: compName.trim(),
+      name,
       type: compType,
       mode: compMode,
       val,
@@ -69,7 +102,8 @@ export function HrmsSalarySetupTab({
     key: keyof SalaryConfig,
     label: string,
     suffix: string,
-    step = 1
+    step = 1,
+    max = MAX_CURRENCY_AMOUNT
   ) => (
     <label className="block">
       <span className="mb-1 block text-xs text-[var(--ink-secondary)]">{label}</span>
@@ -77,9 +111,25 @@ export function HrmsSalarySetupTab({
         <input
           type="number"
           min={0}
+          max={max}
           step={step}
           value={Number(salaryConfig[key])}
-          onChange={(e) => onUpdateConfig({ [key]: Math.max(0, Number(e.target.value) || 0) })}
+          onChange={(e) => {
+            const raw = Number(e.target.value);
+            const clamped = Number.isFinite(raw) ? Math.min(max, Math.max(0, raw)) : 0;
+            if (key === 'basic' || key === 'hra') {
+              const nextBasic = key === 'basic' ? clamped : salaryConfig.basic;
+              const nextHra = key === 'hra' ? clamped : salaryConfig.hra;
+              if (nextBasic + nextHra > 100) {
+                setEarningsError(
+                  `Basic + HRA (${Number((nextBasic + nextHra).toFixed(2))}%) cannot exceed 100% — special allowance cannot be negative.`
+                );
+                return;
+              }
+              setEarningsError(null);
+            }
+            onUpdateConfig({ [key]: clamped });
+          }}
           className="w-full bg-transparent px-3 py-1.5 text-sm text-[var(--ink)] outline-none tabular-nums"
         />
         <span className="flex items-center border-l border-[var(--rule)] bg-[var(--surface-subtle)] px-2.5 text-xs text-[var(--ink-muted)]">
@@ -110,7 +160,10 @@ export function HrmsSalarySetupTab({
         </p>
         <button
           type="button"
-          onClick={onResetConfig}
+          onClick={() => {
+            setEarningsError(null);
+            onResetConfig();
+          }}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-hover)]"
         >
           <RotateCcw className="h-3.5 w-3.5" />
@@ -125,8 +178,8 @@ export function HrmsSalarySetupTab({
             <span className="font-normal text-[var(--ink-muted)]">(% of monthly gross)</span>
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {renderNumberField('basic', 'Basic', '%')}
-            {renderNumberField('hra', 'HRA', '%')}
+            {renderNumberField('basic', 'Basic', '%', 1, 100)}
+            {renderNumberField('hra', 'HRA', '%', 1, 100)}
             <label className="block">
               <span className="mb-1 block text-xs text-[var(--ink-secondary)]">
                 Special allowance
@@ -143,18 +196,18 @@ export function HrmsSalarySetupTab({
               </div>
             </label>
           </div>
-          {specialPct < 0 && (
-            <div className="mt-3 rounded-md border border-[var(--alert-warn-border)] bg-[var(--alert-warn-bg)] px-3 py-2 text-xs text-[var(--alert-warn-ink)]">
-              Basic + HRA exceed 100% — special allowance would be negative.
+          {(earningsError || specialPct < 0) && (
+            <div className="mt-3 rounded-md border border-[var(--alert-error-border)] bg-[var(--alert-error-bg)] px-3 py-2 text-xs text-[var(--alert-error-ink)]">
+              {earningsError ?? 'Basic + HRA exceed 100% — special allowance would be negative.'}
             </div>
           )}
 
           <div className="mt-5 border-t border-dashed border-[var(--rule)] pt-4">
             <h3 className="mb-3 text-sm font-medium text-[var(--ink)]">Overtime & night shift</h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {renderNumberField('otAfter', 'OT starts after', 'h / day', 0.5)}
-              {renderNumberField('otMult', 'OT rate', '× hourly', 0.25)}
-              {renderNumberField('night', 'Night differential', '$ / night')}
+              {renderNumberField('otAfter', 'OT starts after', 'h / day', 0.5, 24)}
+              {renderNumberField('otMult', 'OT rate', '× hourly', 0.25, 10)}
+              {renderNumberField('night', 'Night differential', '$ / night', 1, MAX_CURRENCY_AMOUNT)}
             </div>
           </div>
         </div>
@@ -163,31 +216,31 @@ export function HrmsSalarySetupTab({
           <h3 className="mb-3 text-sm font-medium text-[var(--ink)]">Statutory deductions</h3>
           {renderToggle('pfOn', 'Provident fund (PF)')}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {renderNumberField('pf', 'PF rate (of basic)', '%')}
-            {renderNumberField('pfCap', 'Social Security cap', '$ / month')}
+            {renderNumberField('pf', 'PF rate (of basic)', '%', 1, 100)}
+            {renderNumberField('pfCap', 'Social Security cap', '$ / month', 1, MAX_CURRENCY_AMOUNT)}
           </div>
 
           <div className="mt-4 border-t border-dashed border-[var(--rule)] pt-4">
             {renderToggle('esiOn', 'ESI')}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {renderNumberField('esi', 'ESI rate', '%', 0.05)}
-              {renderNumberField('esiLimit', 'Medicare applies if gross ≤', '$')}
+              {renderNumberField('esi', 'ESI rate', '%', 0.05, 100)}
+              {renderNumberField('esiLimit', 'Medicare applies if gross ≤', '$', 1, MAX_CURRENCY_AMOUNT)}
             </div>
           </div>
 
           <div className="mt-4 border-t border-dashed border-[var(--rule)] pt-4">
             {renderToggle('ptOn', 'Professional tax')}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {renderNumberField('pt', 'State / Benefit deduction', '$ / month')}
-              {renderNumberField('ptMin', 'Applies if earnings >', '$')}
+              {renderNumberField('pt', 'State / Benefit deduction', '$ / month', 1, MAX_CURRENCY_AMOUNT)}
+              {renderNumberField('ptMin', 'Applies if earnings >', '$', 1, MAX_CURRENCY_AMOUNT)}
             </div>
           </div>
 
           <div className="mt-4 border-t border-dashed border-[var(--rule)] pt-4">
             {renderToggle('tdsOn', 'Income tax (TDS)')}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {renderNumberField('std', 'Standard deduction', '$ / year')}
-              {renderNumberField('cess', 'Cess', '%')}
+              {renderNumberField('std', 'Standard deduction', '$ / year', 1, MAX_CURRENCY_AMOUNT)}
+              {renderNumberField('cess', 'Cess', '%', 1, 100)}
             </div>
           </div>
         </div>
@@ -259,9 +312,13 @@ export function HrmsSalarySetupTab({
             <span className="mb-1 block text-xs text-[var(--ink-secondary)]">Component name</span>
             <input
               type="text"
+              maxLength={MAX_COMPONENT_NAME_LENGTH}
               placeholder="e.g. Medical allowance"
               value={compName}
-              onChange={(e) => setCompName(e.target.value)}
+              onChange={(e) => {
+                setCompName(e.target.value);
+                if (compError) setCompError(null);
+              }}
               className="w-full rounded-md border border-[var(--rule)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] outline-none focus:border-[var(--accent)]"
             />
           </label>
@@ -280,7 +337,10 @@ export function HrmsSalarySetupTab({
             <span className="mb-1 block text-xs text-[var(--ink-secondary)]">Calculation</span>
             <select
               value={compMode}
-              onChange={(e) => setCompMode(e.target.value as 'fix' | 'pct')}
+              onChange={(e) => {
+                setCompMode(e.target.value as 'fix' | 'pct');
+                if (compError) setCompError(null);
+              }}
               className="w-full rounded-md border border-[var(--rule)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--ink)]"
             >
               <option value="fix">Fixed $ / month</option>
@@ -292,9 +352,14 @@ export function HrmsSalarySetupTab({
             <input
               type="number"
               min={0}
+              max={compMode === 'pct' ? 100 : MAX_CURRENCY_AMOUNT}
+              step={compMode === 'pct' ? 0.5 : 1}
               placeholder="0"
               value={compVal}
-              onChange={(e) => setCompVal(e.target.value)}
+              onChange={(e) => {
+                setCompVal(e.target.value);
+                if (compError) setCompError(null);
+              }}
               className="w-full rounded-md border border-[var(--rule)] bg-[var(--surface)] px-3 py-1.5 text-sm text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] outline-none focus:border-[var(--accent)]"
             />
           </label>
@@ -307,6 +372,11 @@ export function HrmsSalarySetupTab({
             Add component
           </button>
         </div>
+        {compError && (
+          <div className="mt-3 rounded-md border border-[var(--alert-error-border)] bg-[var(--alert-error-bg)] px-3 py-2 text-xs text-[var(--alert-error-ink)]">
+            {compError}
+          </div>
+        )}
       </div>
 
       {/* Live Preview */}

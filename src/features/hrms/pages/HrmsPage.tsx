@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useDataChanged } from '../../../shared/utils/dataEvents';
 import { toast } from 'sonner';
 import { apiClient, isAbortError } from '../../../shared/api/apiClient';
 import { PageHeader } from '../../../shared/ui/Primitives';
@@ -95,6 +96,11 @@ export function HrmsPage() {
   const [activeTab, setActiveTab] = useState<HrmsTab>('dashboard');
   const [employees, setEmployees] = useState<HrmsEmployee[]>([]);
   const [loadingEmployees, setLoadingEmployees] = useState(true);
+  const [hrmsReloadTick, setHrmsReloadTick] = useState(0);
+
+  useDataChanged(['hrms'], () => {
+    setHrmsReloadTick((tick) => tick + 1);
+  });
   const [leaves, setLeaves] = useState<HrmsLeaveRequest[]>([]);
   const [overrides, setOverrides] = useState<AttendanceOverrides>({});
 
@@ -158,7 +164,7 @@ export function HrmsPage() {
       });
 
     return () => controller.abort();
-  }, []);
+  }, [hrmsReloadTick]);
 
   useEffect(() => {
     try {
@@ -512,7 +518,12 @@ export function HrmsPage() {
           customComponents={customComponents}
           overrides={overrides}
           onUpdateConfig={(patch) => {
-            setSalaryConfig((prev) => ({ ...prev, ...patch }));
+            const next = { ...salaryConfig, ...patch };
+            if (next.basic + next.hra > 100) {
+              toast.error('Basic + HRA cannot exceed 100% — special allowance cannot be negative.');
+              return;
+            }
+            setSalaryConfig(next);
             toast.success('Salary rule updated');
           }}
           onResetConfig={() => {
@@ -520,7 +531,28 @@ export function HrmsPage() {
             toast.success('Reset to defaults');
           }}
           onAddCustomComponent={(comp) => {
-            setCustomComponents((prev) => [...prev, comp]);
+            const name = comp.name.trim();
+            if (!name || name.length > 80) {
+              toast.error('Component name must be between 1 and 80 characters.');
+              return;
+            }
+            if (customComponents.some((c) => c.name.trim().toLowerCase() === name.toLowerCase())) {
+              toast.error(`A component named "${name}" already exists.`);
+              return;
+            }
+            if (!Number.isFinite(comp.val) || comp.val <= 0) {
+              toast.error('Component value must be a positive number.');
+              return;
+            }
+            if (comp.mode === 'pct' && comp.val > 100) {
+              toast.error('Percentage component value cannot exceed 100%.');
+              return;
+            }
+            if (comp.mode === 'fix' && comp.val > 10_000_000) {
+              toast.error('Fixed component value cannot exceed $10,000,000.');
+              return;
+            }
+            setCustomComponents((prev) => [...prev, { ...comp, name }]);
             toast.success('Component added – now on every payslip');
           }}
           onRemoveCustomComponent={(idx) => {

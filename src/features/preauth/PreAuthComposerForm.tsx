@@ -59,12 +59,15 @@ export function PreAuthComposerForm({
     register,
     handleSubmit,
     setValue,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm<CreatePreAuthFormValues>({
     resolver: yupResolver(createPreAuthSchema),
     defaultValues: buildDefaultValues(initialPatient),
     mode: 'onTouched',
   });
+
+  const clinicalJustificationLength = (watch('clinicalJustification') ?? '').length;
 
   useEffect(() => {
     if (initialPatient) {
@@ -186,6 +189,7 @@ export function PreAuthComposerForm({
           <SelectField
             id="pa-patient"
             label="Patient *"
+            required
             className="sm:col-span-2"
             error={errors.patientId?.message}
             {...patientRegistration}
@@ -211,6 +215,8 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-insurer"
             label="Insurance Provider *"
+            required
+            maxLength={150}
             placeholder="e.g. BlueCross BlueShield"
             error={errors.insuranceProvider?.message}
             {...register('insuranceProvider')}
@@ -218,6 +224,8 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-policy"
             label="Policy Number *"
+            required
+            maxLength={100}
             mono
             placeholder="Member / Policy ID"
             error={errors.policyNumber?.message}
@@ -226,6 +234,7 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-group"
             label="Group Number"
+            maxLength={100}
             mono
             placeholder="Optional group ID"
             error={errors.groupNumber?.message}
@@ -234,6 +243,8 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-physician"
             label="Requesting Physician *"
+            required
+            maxLength={150}
             placeholder="Ordering provider full name"
             error={errors.requestingPhysician?.message}
             {...register('requestingPhysician')}
@@ -241,6 +252,8 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-facility"
             label="Service Facility *"
+            required
+            maxLength={150}
             className="sm:col-span-2"
             placeholder="Hospital, imaging center, or clinic name"
             error={errors.facilityName?.message}
@@ -258,6 +271,8 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-icd"
             label="Diagnosis Code (ICD-10) *"
+            required
+            maxLength={32}
             mono
             placeholder="e.g. M54.5"
             error={errors.diagnosisCode?.message}
@@ -270,6 +285,8 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-icd-desc"
             label="Diagnosis Description *"
+            required
+            maxLength={300}
             className="sm:col-span-3"
             placeholder="Primary clinical diagnosis"
             error={errors.diagnosisDescription?.message}
@@ -278,6 +295,8 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-cpt"
             label="Procedure Code (CPT/HCPCS) *"
+            required
+            maxLength={32}
             mono
             placeholder="e.g. 72148"
             error={errors.procedureCode?.message}
@@ -290,6 +309,8 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-cpt-desc"
             label="Procedure Description *"
+            required
+            maxLength={300}
             className="sm:col-span-3"
             placeholder="Requested procedure or diagnostic study"
             error={errors.procedureDescription?.message}
@@ -298,6 +319,7 @@ export function PreAuthComposerForm({
           <TextField
             id="pa-service-date"
             label="Requested Service Date *"
+            required
             type="date"
             mono
             error={errors.requestedServiceDate?.message}
@@ -306,6 +328,7 @@ export function PreAuthComposerForm({
           <SelectField
             id="pa-urgency"
             label="Clinical Urgency *"
+            required
             error={errors.urgencyLevel?.message}
             {...register('urgencyLevel')}
           >
@@ -320,6 +343,7 @@ export function PreAuthComposerForm({
             label="Estimated Cost (USD)"
             type="number"
             min="0"
+            max="10000000"
             step="0.01"
             mono
             placeholder="0.00"
@@ -328,14 +352,21 @@ export function PreAuthComposerForm({
           />
         </div>
 
-        <TextareaField
-          id="pa-justification"
-          label="Clinical Justification & Medical Necessity *"
-          rows={4}
-          placeholder="Document relevant clinical findings, conservative treatments attempted, and medical necessity supporting payer authorization..."
-          error={errors.clinicalJustification?.message}
-          {...register('clinicalJustification')}
-        />
+        <div>
+          <TextareaField
+            id="pa-justification"
+            label="Clinical Justification & Medical Necessity *"
+            required
+            maxLength={4000}
+            rows={4}
+            placeholder="Document relevant clinical findings, conservative treatments attempted, and medical necessity supporting payer authorization..."
+            error={errors.clinicalJustification?.message}
+            {...register('clinicalJustification')}
+          />
+          <div className="mt-1 text-right text-[11px] font-mono tabular-nums text-[var(--ink-muted)]">
+            {clinicalJustificationLength}/4000
+          </div>
+        </div>
       </fieldset>
 
       <div className="pt-5 border-t border-[var(--rule)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">

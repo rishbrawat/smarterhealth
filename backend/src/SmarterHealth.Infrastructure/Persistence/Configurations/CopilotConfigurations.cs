@@ -50,3 +50,56 @@ internal sealed class CopilotMessageConfiguration : IEntityTypeConfiguration<Cop
             .HasDatabaseName("IX_CopilotMessages_Conversation_CreatedAt");
     }
 }
+
+internal sealed class CopilotActionAuditConfiguration : IEntityTypeConfiguration<CopilotActionAudit>
+{
+    public void Configure(EntityTypeBuilder<CopilotActionAudit> builder)
+    {
+        builder.ToTable("CopilotActionAudits", "dbo");
+        builder.HasKey(a => a.AuditId);
+
+        builder.Property(a => a.UserRole).HasMaxLength(50).IsRequired();
+        builder.Property(a => a.EffectiveRole).HasMaxLength(50).IsRequired();
+        builder.Property(a => a.ActionType).HasMaxLength(80).IsRequired();
+        builder.Property(a => a.TargetId).HasMaxLength(120);
+        builder.Property(a => a.Summary).HasMaxLength(400).IsRequired();
+        builder.Property(a => a.PayloadJson).IsRequired();
+        builder.Property(a => a.Status).HasMaxLength(24).IsRequired();
+        builder.Property(a => a.ResultJson);
+        builder.Property(a => a.ErrorMessage).HasMaxLength(1000);
+        builder.Property(a => a.CreatedAt).HasDefaultValueSql("GETUTCDATE()");
+
+        builder.HasOne(a => a.User)
+            .WithMany()
+            .HasForeignKey(a => a.UserId)
+            .OnDelete(DeleteBehavior.NoAction);
+
+        builder.HasIndex(a => new { a.UserId, a.CreatedAt })
+            .IsDescending(false, true)
+            .HasDatabaseName("IX_CopilotActionAudits_User_CreatedAt");
+    }
+}
+
+internal sealed class CopilotMemoryConfiguration : IEntityTypeConfiguration<CopilotMemory>
+{
+    public void Configure(EntityTypeBuilder<CopilotMemory> builder)
+    {
+        builder.ToTable("CopilotMemories", "dbo");
+        builder.HasKey(m => m.MemoryId);
+
+        builder.Property(m => m.UserRole).HasMaxLength(50).IsRequired();
+        builder.Property(m => m.Category).HasMaxLength(32).IsRequired();
+        builder.Property(m => m.Content).HasMaxLength(1000).IsRequired();
+        builder.Property(m => m.IsActive).HasDefaultValue(true);
+        builder.Property(m => m.CreatedAt).HasDefaultValueSql("GETUTCDATE()");
+        builder.Property(m => m.UpdatedAt).HasDefaultValueSql("GETUTCDATE()");
+
+        builder.HasOne(m => m.User)
+            .WithMany()
+            .HasForeignKey(m => m.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.HasIndex(m => new { m.UserId, m.UserRole, m.IsActive })
+            .HasDatabaseName("IX_CopilotMemories_User_Role_IsActive");
+    }
+}

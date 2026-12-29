@@ -18,6 +18,7 @@ public sealed class PreAuthorizationsController(ISender sender) : ApiControllerB
     [HttpGet]
     [Authorize(Roles = $"{UserRoles.FrontDesk},{UserRoles.Admin},{UserRoles.Doctor}")]
     [ProducesResponseType(typeof(PagedResultDto<PreAuthorizationDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<PagedResultDto<PreAuthorizationDto>>> GetAll(
         [FromQuery] string? status,
         [FromQuery] Guid? patientId,
@@ -26,9 +27,21 @@ public sealed class PreAuthorizationsController(ISender sender) : ApiControllerB
         [FromQuery] string? sortDir = "desc",
         [FromQuery] int pageNumber = 1,
         [FromQuery] int pageSize = 25,
-        CancellationToken ct = default) =>
-        Ok(await sender.Send(
-            new GetPreAuthorizationsQuery(status, patientId, search, sortBy, sortDir, pageNumber, pageSize), ct));
+        CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(status) && !PreAuthStatuses.All.Contains(status))
+            return BadRequest("Invalid status filter value.");
+
+        var normalizedSortDir = string.IsNullOrWhiteSpace(sortDir) ? "desc" : sortDir.Trim().ToLowerInvariant();
+        if (normalizedSortDir is not ("asc" or "desc"))
+            return BadRequest("sortDir must be 'asc' or 'desc'.");
+
+        var safePage = Math.Max(1, pageNumber);
+        var safeSize = Math.Clamp(pageSize, 1, 100);
+
+        return Ok(await sender.Send(
+            new GetPreAuthorizationsQuery(status, patientId, search, sortBy, normalizedSortDir, safePage, safeSize), ct));
+    }
 
     /// <summary>Retrieves a single pre-authorization request by identifier.</summary>
     [HttpGet("{preAuthId:guid}")]

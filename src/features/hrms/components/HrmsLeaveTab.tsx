@@ -13,6 +13,41 @@ interface HrmsLeaveTabProps {
 type LeaveStatusFilter = 'All' | 'Pending' | 'Approved' | 'Rejected';
 
 const STATUS_FILTERS: LeaveStatusFilter[] = ['All', 'Pending', 'Approved', 'Rejected'];
+const VALID_LEAVE_TYPES: readonly LeaveType[] = ['Casual', 'Sick', 'Earned', 'Unpaid'];
+const REASON_MAX_LENGTH = 300;
+const MAX_LEAVE_SPAN_DAYS = 365;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+type LeaveFormField = 'empId' | 'type' | 'from' | 'to' | 'reason';
+type LeaveFormErrors = Partial<Record<LeaveFormField, string>>;
+
+const MODAL_FIELD_CLASS =
+  'w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20';
+
+const MODAL_FIELD_ERROR_CLASS =
+  'border-[var(--status-denied)] focus:border-[var(--status-denied)] focus:ring-[var(--status-denied)]/20';
+
+function getFieldClassName(hasError: boolean): string {
+  return hasError ? `${MODAL_FIELD_CLASS} ${MODAL_FIELD_ERROR_CLASS}` : MODAL_FIELD_CLASS;
+}
+
+function parseCalendarDate(value: string): Date | null {
+  const match = ISO_DATE_RE.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return date;
+}
 
 const LEAVE_STATUS_STYLES: Record<
   HrmsLeaveRequest['st'],
@@ -45,6 +80,7 @@ export function HrmsLeaveTab({
   const [from, setFrom] = useState(getTodayDateKey);
   const [to, setTo] = useState(getTodayDateKey);
   const [reason, setReason] = useState('');
+  const [errors, setErrors] = useState<LeaveFormErrors>({});
 
   const statusCounts: Record<LeaveStatusFilter, number> = {
     All: leaves.length,
@@ -56,6 +92,63 @@ export function HrmsLeaveTab({
   const filteredLeaves =
     statusFilter === 'All' ? leaves : leaves.filter((l) => l.st === statusFilter);
 
+  function clearFieldError(...fields: LeaveFormField[]) {
+    setErrors((prev) => {
+      if (!fields.some((f) => prev[f])) return prev;
+      const next = { ...prev };
+      for (const f of fields) delete next[f];
+      return next;
+    });
+  }
+
+  function validateForm(): LeaveFormErrors {
+    const nextErrors: LeaveFormErrors = {};
+
+    if (!empId.trim()) {
+      nextErrors.empId = 'Please select an employee.';
+    } else if (!employees.some((e) => e.id === empId)) {
+      nextErrors.empId = 'Please select a valid employee.';
+    }
+
+    if (!VALID_LEAVE_TYPES.includes(type)) {
+      nextErrors.type = 'Please select a valid leave type.';
+    }
+
+    const fromDate = from ? parseCalendarDate(from) : null;
+    if (!from) {
+      nextErrors.from = 'Start date is required.';
+    } else if (!fromDate) {
+      nextErrors.from = 'Enter a valid calendar date (YYYY-MM-DD).';
+    }
+
+    const toDate = to ? parseCalendarDate(to) : null;
+    if (!to) {
+      nextErrors.to = 'End date is required.';
+    } else if (!toDate) {
+      nextErrors.to = 'Enter a valid calendar date (YYYY-MM-DD).';
+    }
+
+    if (fromDate && toDate) {
+      if (toDate.getTime() < fromDate.getTime()) {
+        nextErrors.to = 'End date cannot be before start date.';
+      } else {
+        const spanDays = Math.floor((toDate.getTime() - fromDate.getTime()) / 86_400_000) + 1;
+        if (spanDays > MAX_LEAVE_SPAN_DAYS) {
+          nextErrors.to = `Leave span cannot exceed ${MAX_LEAVE_SPAN_DAYS} days.`;
+        }
+      }
+    }
+
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) {
+      nextErrors.reason = 'Reason is required.';
+    } else if (trimmedReason.length > REASON_MAX_LENGTH) {
+      nextErrors.reason = `Reason must be ${REASON_MAX_LENGTH} characters or fewer.`;
+    }
+
+    return nextErrors;
+  }
+
   function openModal() {
     if (employees.length === 0) {
       toast.error('Add at least one employee first.');
@@ -66,20 +159,24 @@ export function HrmsLeaveTab({
     setFrom(getTodayDateKey());
     setTo(getTodayDateKey());
     setReason('');
+    setErrors({});
     setModalOpen(true);
+  }
+
+  function closeModal() {
+    setErrors({});
+    setModalOpen(false);
   }
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!empId || !from || !to || !reason.trim()) {
-      toast.error('All fields are required.');
-      return;
-    }
-    if (to < from) {
-      toast.error('End date cannot be before start date.');
+    const validationErrors = validateForm();
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
       return;
     }
 
+    setErrors({});
     onCreateLeave({ empId, type, from, to, reason: reason.trim() });
     setModalOpen(false);
   }
@@ -218,6 +315,7 @@ export function HrmsLeaveTab({
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form
+            noValidate
             onSubmit={handleSubmit}
             className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-5 w-full max-w-md space-y-4"
           >
@@ -227,8 +325,12 @@ export function HrmsLeaveTab({
                 <span>Employee</span>
                 <select
                   value={empId}
-                  onChange={(ev) => setEmpId(ev.target.value)}
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  aria-invalid={Boolean(errors.empId)}
+                  onChange={(ev) => {
+                    setEmpId(ev.target.value);
+                    clearFieldError('empId');
+                  }}
+                  className={getFieldClassName(Boolean(errors.empId))}
                 >
                   {employees.map((e) => (
                     <option key={e.id} value={e.id}>
@@ -236,52 +338,99 @@ export function HrmsLeaveTab({
                     </option>
                   ))}
                 </select>
+                {errors.empId && (
+                  <p role="alert" className="text-[11px] text-[var(--alert-error-ink)]">
+                    {errors.empId}
+                  </p>
+                )}
               </label>
               <label className="text-xs text-[var(--ink-secondary)] space-y-1 sm:col-span-2">
                 <span>Leave type</span>
                 <select
                   value={type}
-                  onChange={(ev) => setType(ev.target.value as LeaveType)}
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  aria-invalid={Boolean(errors.type)}
+                  onChange={(ev) => {
+                    setType(ev.target.value as LeaveType);
+                    clearFieldError('type');
+                  }}
+                  className={getFieldClassName(Boolean(errors.type))}
                 >
                   <option value="Casual">Casual</option>
                   <option value="Sick">Sick</option>
                   <option value="Earned">Earned</option>
                   <option value="Unpaid">Unpaid</option>
                 </select>
+                {errors.type && (
+                  <p role="alert" className="text-[11px] text-[var(--alert-error-ink)]">
+                    {errors.type}
+                  </p>
+                )}
               </label>
               <label className="text-xs text-[var(--ink-secondary)] space-y-1">
                 <span>From</span>
                 <input
                   type="date"
                   value={from}
-                  onChange={(ev) => setFrom(ev.target.value)}
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  aria-invalid={Boolean(errors.from)}
+                  onChange={(ev) => {
+                    setFrom(ev.target.value);
+                    clearFieldError('from', 'to');
+                  }}
+                  className={getFieldClassName(Boolean(errors.from))}
                 />
+                {errors.from && (
+                  <p role="alert" className="text-[11px] text-[var(--alert-error-ink)]">
+                    {errors.from}
+                  </p>
+                )}
               </label>
               <label className="text-xs text-[var(--ink-secondary)] space-y-1">
                 <span>To</span>
                 <input
                   type="date"
                   value={to}
-                  onChange={(ev) => setTo(ev.target.value)}
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  aria-invalid={Boolean(errors.to)}
+                  onChange={(ev) => {
+                    setTo(ev.target.value);
+                    clearFieldError('to');
+                  }}
+                  className={getFieldClassName(Boolean(errors.to))}
                 />
+                {errors.to && (
+                  <p role="alert" className="text-[11px] text-[var(--alert-error-ink)]">
+                    {errors.to}
+                  </p>
+                )}
               </label>
               <label className="text-xs text-[var(--ink-secondary)] space-y-1 sm:col-span-2">
-                <span>Reason</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Reason</span>
+                  <span className="tabular-nums text-[11px] text-[var(--ink-muted)]">
+                    {reason.length}/{REASON_MAX_LENGTH}
+                  </span>
+                </div>
                 <input
                   value={reason}
-                  onChange={(ev) => setReason(ev.target.value)}
+                  maxLength={REASON_MAX_LENGTH}
+                  aria-invalid={Boolean(errors.reason)}
+                  onChange={(ev) => {
+                    setReason(ev.target.value);
+                    clearFieldError('reason');
+                  }}
                   placeholder="Reason for leave"
-                  className="w-full px-3 py-2 rounded border border-[var(--rule)] bg-[var(--canvas)] text-sm text-[var(--ink)]"
+                  className={getFieldClassName(Boolean(errors.reason))}
                 />
+                {errors.reason && (
+                  <p role="alert" className="text-[11px] text-[var(--alert-error-ink)]">
+                    {errors.reason}
+                  </p>
+                )}
               </label>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={closeModal}
                 className="px-3 py-1.5 rounded border border-[var(--rule)] text-xs text-[var(--ink-secondary)]"
               >
                 Cancel

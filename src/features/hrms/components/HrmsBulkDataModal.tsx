@@ -17,8 +17,10 @@ import type {
 } from '../types/hrms.types';
 import type { AttendanceOverrides } from '../utils/hrmsEngine';
 import {
+  BULK_LIMITS,
   exportEmployeesData,
   parseBulkStaffInput,
+  validateBulkDrafts,
   type BulkEmployeeDraft,
   type BulkExportFormat,
 } from '../utils/hrmsBulkUtils';
@@ -103,17 +105,17 @@ export function HrmsBulkDataModal({
     try {
       const res = await apiClient.parseHrmsStaffText(rawText);
       if (res.employees.length > 0) {
-        setDrafts(
+        const validated = validateBulkDrafts(
           res.employees.map((e, i) => ({
             ...e,
             sourceLine: i + 1,
-            issue: !e.name ? 'Missing name' : e.gross <= 0 ? 'Gross must be > 0' : undefined,
           }))
         );
+        setDrafts(validated);
         toast.success(
           res.usedGemini
-            ? `Extracted ${res.employees.length} staff records with AI`
-            : `Extracted ${res.employees.length} records`
+            ? `Extracted ${validated.length} staff records with AI`
+            : `Extracted ${validated.length} records`
         );
       } else {
         const local = parseBulkStaffInput(rawText);
@@ -129,7 +131,18 @@ export function HrmsBulkDataModal({
     }
   };
 
-  const validDrafts = drafts.filter((d) => !d.issue && d.name && d.gross > 0);
+  const validDrafts = drafts.filter(
+    (d) =>
+      !d.issue &&
+      d.name.trim().length >= BULK_LIMITS.minName &&
+      d.name.trim().length <= BULK_LIMITS.maxName &&
+      d.dept.trim().length <= BULK_LIMITS.maxDept &&
+      d.role.trim().length <= BULK_LIMITS.maxRole &&
+      Number.isFinite(d.gross) &&
+      d.gross > 0 &&
+      d.gross <= BULK_LIMITS.maxGross
+  );
+  const invalidCount = drafts.length - validDrafts.length;
 
   const handleCommitImport = async () => {
     if (validDrafts.length === 0) return;
@@ -290,7 +303,8 @@ export function HrmsBulkDataModal({
               {drafts.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-xs font-medium text-[var(--ink-secondary)]">
-                    Preview ({validDrafts.length} ready of {drafts.length})
+                    Preview ({validDrafts.length} valid
+                    {invalidCount > 0 ? `, ${invalidCount} invalid/skipped` : ''} of {drafts.length})
                   </div>
                   <div className="max-h-56 overflow-y-auto rounded-md border border-[var(--rule)]">
                     <table className="w-full text-left text-xs">
@@ -332,7 +346,9 @@ export function HrmsBulkDataModal({
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setDrafts((prev) => prev.filter((_, i) => i !== idx))
+                                  setDrafts((prev) =>
+                                    validateBulkDrafts(prev.filter((_, i) => i !== idx))
+                                  )
                                 }
                                 className="text-[var(--ink-muted)] hover:text-[var(--alert-error-ink)]"
                               >

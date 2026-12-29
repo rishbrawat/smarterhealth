@@ -20,5 +20,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\SmarterHealth.Domain\SmarterHealth.Domain.csproj" />
     <ProjectReference Include="..\..\src\SmarterHealth.Application\SmarterHealth.Application.csproj" />
+    <ProjectReference Include="..\..\src\SmarterHealth.Api\SmarterHealth.Api.csproj" />
   </ItemGroup>
 </Project>

@@ -199,15 +199,6 @@ function WorkspaceLayout() {
   }
 
   const activeSection = pathToSection(location.pathname);
-  const canManagePatients = user.role === 'FrontDesk' || user.role === 'Admin';
-
-  const primaryAction =
-    canManagePatients && activeSection !== 'registration'
-      ? {
-          label: 'Register Patient',
-          onClick: () => openRegistration('manual'),
-        }
-      : undefined;
 
   return (
     <>
@@ -219,7 +210,6 @@ function WorkspaceLayout() {
         onOpenCommandPalette={() => setPaletteOpen(true)}
         onOpenAiCopilot={() => setAiCopilotOpen(true)}
         registerSidebarToggle={registerSidebarToggle}
-        primaryAction={primaryAction}
       >
         <Suspense fallback={<WorkspaceRouteSkeleton />}>
           <Outlet />

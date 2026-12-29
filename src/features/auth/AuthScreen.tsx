@@ -244,6 +244,8 @@ export function AuthScreen() {
                 id="auth-login-email"
                 label="Email Address"
                 type="email"
+                required
+                maxLength={256}
                 autoComplete="email"
                 placeholder="name@hospital.org"
                 error={loginForm.formState.errors.email?.message}
@@ -254,6 +256,8 @@ export function AuthScreen() {
                 id="auth-login-password"
                 label="Password"
                 type="password"
+                required
+                maxLength={128}
                 autoComplete="current-password"
                 placeholder="Enter password"
                 error={loginForm.formState.errors.password?.message}
@@ -280,6 +284,8 @@ export function AuthScreen() {
                 id="auth-fullname"
                 label="Full Name"
                 type="text"
+                required
+                maxLength={150}
                 placeholder="Enter full name"
                 error={registerForm.formState.errors.fullName?.message}
                 {...registerForm.register('fullName')}
@@ -289,6 +295,8 @@ export function AuthScreen() {
                 id="auth-register-email"
                 label="Email Address"
                 type="email"
+                required
+                maxLength={256}
                 autoComplete="email"
                 placeholder="name@hospital.org"
                 error={registerForm.formState.errors.email?.message}
@@ -299,8 +307,10 @@ export function AuthScreen() {
                 id="auth-register-password"
                 label="Password"
                 type="password"
+                required
+                maxLength={128}
                 autoComplete="new-password"
-                placeholder="Minimum 8 characters"
+                placeholder="Min 8 chars, upper, lower & number"
                 error={registerForm.formState.errors.password?.message}
                 {...registerForm.register('password')}
               />
@@ -347,6 +357,7 @@ export function AuthScreen() {
                 id="auth-department"
                 label="Department / Unit (Optional)"
                 type="text"
+                maxLength={100}
                 placeholder="e.g. Outpatient Admissions"
                 error={registerForm.formState.errors.department?.message}
                 {...registerForm.register('department')}

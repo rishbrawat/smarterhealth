@@ -1,8 +1,14 @@
 import type {
+  CopilotActionAuditEntry,
+  CopilotActionProposal,
+  CopilotActionResult,
+  CopilotBatchResult,
   CopilotCapabilities,
   CopilotConversationDetail,
   CopilotConversationSummary,
+  CopilotMemoryItem,
   CopilotResponse,
+  CopilotSettings,
 } from '../../features/ai/types';
 import type {
   AiExtractedPatient,
@@ -142,6 +148,93 @@ async function httpRequest<T>(
   }
 
   return data as T;
+}
+
+function parseSseFilename(contentDisposition: string | null, fallback: string): string {
+  if (!contentDisposition) return fallback;
+  const utf8Match = contentDisposition.match(/filename\*\s*=\s*UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^"|"$/g, ''));
+    } catch {
+      return utf8Match[1].trim().replace(/^"|"$/g, '');
+    }
+  }
+  const match = contentDisposition.match(/filename\s*=\s*("?)([^";]+)\1/i);
+  return match?.[2]?.trim() || fallback;
+}
+
+function sanitizeDownloadName(title: string, ext: 'md' | 'json' | 'csv'): string {
+  const cleaned = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  return `${cleaned || 'scopilot-report'}.${ext}`;
+}
+
+export interface CopilotAskPayload {
+  prompt: string;
+  conversationId?: string;
+  activeSection?: string;
+  scopeRole?: string;
+  attachmentName?: string;
+  attachmentMimeType?: string;
+  attachmentBase64?: string;
+  attachmentText?: string;
+  settings?: Partial<CopilotSettings>;
+}
+
+export interface CopilotStreamMeta {
+  conversationId?: string | null;
+  conversationTitle?: string | null;
+  roleScope?: string | null;
+  [key: string]: unknown;
+}
+
+export interface CopilotStreamHandlers {
+  onMeta?: (meta: CopilotStreamMeta) => void;
+  onDelta: (text: string) => void;
+  onDone: (response: CopilotResponse) => void;
+  onError: (error: Error) => void;
+}
+
+async function fetchWithAuthRetry(
+  endpoint: string,
+  init: RequestInit = {},
+  allowRetry = true
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set('X-Requested-With', 'XMLHttpRequest');
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const hadAuthToken = Boolean(inMemoryToken);
+  if (inMemoryToken) {
+    headers.set('Authorization', `Bearer ${inMemoryToken}`);
+  }
+
+  const response = await fetch(`${API_BASE}${endpoint}`, {
+    ...init,
+    credentials: 'include',
+    headers,
+  });
+
+  if (
+    response.status === 401 &&
+    allowRetry &&
+    hadAuthToken &&
+    !endpoint.startsWith('/api/auth/')
+  ) {
+    const refreshed = await performRefreshRequest();
+    if (refreshed) {
+      return fetchWithAuthRetry(endpoint, init, false);
+    }
+    inMemoryToken = null;
+    onSessionExpiredCallback?.();
+  }
+
+  return response;
 }
 
 function buildQueryString(params?: Record<string, string | number | undefined>): string {
@@ -403,18 +496,392 @@ export const apiClient = {
       method: 'DELETE',
     }),
 
-  askGlobalCopilot: (payload: {
-    prompt: string;
-    conversationId?: string;
-    activeSection?: string;
-    scopeRole?: string;
-    attachmentName?: string;
-    attachmentMimeType?: string;
-    attachmentBase64?: string;
-    attachmentText?: string;
-  }) =>
+  askGlobalCopilot: (payload: CopilotAskPayload, signal?: AbortSignal) =>
     httpRequest<CopilotResponse>('/api/ai/copilot/ask', {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
+
+  streamGlobalCopilot: async (
+    payload: CopilotAskPayload,
+    handlers: CopilotStreamHandlers,
+    signal?: AbortSignal
+  ): Promise<void> => {
+    let errorNotified = false;
+    let doneReceived = false;
+
+    const notifyError = (err: Error) => {
+      if (errorNotified || signal?.aborted) return;
+      errorNotified = true;
+      handlers.onError(err);
+    };
+
+    try {
+      const response = await fetchWithAuthRetry('/api/ai/copilot/stream', {
+        method: 'POST',
+        headers: {
+          Accept: 'text/event-stream',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal,
+      });
+
+      if (!response.ok) {
+        const contentType = response.headers.get('content-type') ?? '';
+        const errData = contentType.includes('application/json')
+          ? await response.json().catch(() => null)
+          : null;
+        const message =
+          (errData && typeof errData.error === 'string' && errData.error) ||
+          (errData && typeof errData.detail === 'string' && errData.detail) ||
+          `Streaming request failed (${response.status})`;
+        notifyError(new Error(message));
+        return;
+      }
+
+      if (!response.body) {
+        notifyError(new Error('Streaming response body is unavailable.'));
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      const dispatchFrame = (rawFrame: string) => {
+        const normalized = rawFrame.replace(/\r\n/g, '\n');
+        const lines = normalized.split('\n');
+        let eventName = 'message';
+        const dataLines: string[] = [];
+
+        for (const line of lines) {
+          if (!line || line.startsWith(':')) continue;
+          const colonIdx = line.indexOf(':');
+          const field = colonIdx >= 0 ? line.slice(0, colonIdx) : line;
+          const rawValue = colonIdx >= 0 ? line.slice(colonIdx + 1) : '';
+          const value = rawValue.startsWith(' ') ? rawValue.slice(1) : rawValue;
+          if (field === 'event') {
+            eventName = value.trim() || 'message';
+          } else if (field === 'data') {
+            dataLines.push(value);
+          }
+        }
+
+        if (dataLines.length === 0) return;
+        const dataText = dataLines.join('\n');
+
+        const tryParseJson = (): unknown => {
+          try {
+            return JSON.parse(dataText);
+          } catch {
+            return undefined;
+          }
+        };
+
+        if (eventName === 'meta') {
+          const parsed = tryParseJson();
+          if (parsed && typeof parsed === 'object') {
+            handlers.onMeta?.(parsed as CopilotStreamMeta);
+          }
+          return;
+        }
+
+        if (eventName === 'delta') {
+          const parsed = tryParseJson();
+          if (typeof parsed === 'string') {
+            handlers.onDelta(parsed);
+          } else if (parsed && typeof parsed === 'object') {
+            const obj = parsed as Record<string, unknown>;
+            const chunk =
+              typeof obj.text === 'string'
+                ? obj.text
+                : typeof obj.delta === 'string'
+                  ? obj.delta
+                  : typeof obj.chunk === 'string'
+                    ? obj.chunk
+                    : '';
+            if (chunk) handlers.onDelta(chunk);
+          } else {
+            handlers.onDelta(dataText);
+          }
+          return;
+        }
+
+        if (eventName === 'done') {
+          const parsed = tryParseJson();
+          if (parsed && typeof parsed === 'object') {
+            doneReceived = true;
+            handlers.onDone(parsed as CopilotResponse);
+          } else {
+            notifyError(new Error('Invalid completion payload received from stream.'));
+          }
+          return;
+        }
+
+        if (eventName === 'error') {
+          const parsed = tryParseJson();
+          if (parsed && typeof parsed === 'object') {
+            const obj = parsed as Record<string, unknown>;
+            const msg =
+              (typeof obj.error === 'string' && obj.error) ||
+              (typeof obj.message === 'string' && obj.message) ||
+              (typeof obj.detail === 'string' && obj.detail) ||
+              'Streaming error occurred.';
+            notifyError(new Error(msg));
+          } else {
+            notifyError(new Error(dataText || 'Streaming error occurred.'));
+          }
+          return;
+        }
+
+        // Default untyped SSE event fallback (matches backend `{ type, ... }` payloads)
+        const parsed = tryParseJson();
+        if (parsed && typeof parsed === 'object') {
+          const obj = parsed as Record<string, unknown>;
+          const frameType = typeof obj.type === 'string' ? obj.type : '';
+
+          if (frameType === 'meta') {
+            handlers.onMeta?.(obj as CopilotStreamMeta);
+          } else if (frameType === 'delta') {
+            const chunk =
+              typeof obj.text === 'string'
+                ? obj.text
+                : typeof obj.delta === 'string'
+                  ? obj.delta
+                  : typeof obj.chunk === 'string'
+                    ? obj.chunk
+                    : '';
+            if (chunk) handlers.onDelta(chunk);
+          } else if (frameType === 'done') {
+            const finalPayload =
+              obj.response && typeof obj.response === 'object' ? obj.response : obj;
+            doneReceived = true;
+            handlers.onDone(finalPayload as CopilotResponse);
+          } else if (frameType === 'error') {
+            const msg =
+              (typeof obj.error === 'string' && obj.error) ||
+              (typeof obj.message === 'string' && obj.message) ||
+              (typeof obj.detail === 'string' && obj.detail) ||
+              'Streaming error occurred.';
+            notifyError(new Error(msg));
+          } else if (typeof obj.reply === 'string' && Array.isArray(obj.sources)) {
+            doneReceived = true;
+            handlers.onDone(parsed as CopilotResponse);
+          } else if (typeof obj.delta === 'string') {
+            handlers.onDelta(obj.delta);
+          } else if (typeof obj.text === 'string') {
+            handlers.onDelta(obj.text);
+          }
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, '\n');
+
+        let sepIndex = buffer.indexOf('\n\n');
+        while (sepIndex !== -1) {
+          const frame = buffer.slice(0, sepIndex);
+          buffer = buffer.slice(sepIndex + 2);
+          if (frame.trim()) {
+            dispatchFrame(frame);
+          }
+          sepIndex = buffer.indexOf('\n\n');
+        }
+      }
+
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        dispatchFrame(buffer);
+      }
+
+      if (!doneReceived && !errorNotified && !signal?.aborted) {
+        notifyError(new Error('Connection closed before response finished.'));
+      }
+    } catch (err: unknown) {
+      if (isAbortError(err) || signal?.aborted) {
+        return;
+      }
+      notifyError(err instanceof Error ? err : new Error('Streaming failed.'));
+    }
+  },
+
+  executeCopilotAction: (payload: {
+    conversationId?: string;
+    messageId?: string;
+    scopeRole?: string;
+    proposal: CopilotActionProposal;
+  }) =>
+    httpRequest<CopilotActionResult>('/api/ai/copilot/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cancelCopilotAction: (payload: {
+    conversationId?: string;
+    messageId?: string;
+    scopeRole?: string;
+    proposal: CopilotActionProposal;
+  }) =>
+    httpRequest<CopilotActionResult>('/api/ai/copilot/proposals/cancel', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  executeCopilotBatch: (payload: {
+    conversationId?: string;
+    messageId?: string;
+    scopeRole?: string;
+    proposals: CopilotActionProposal[];
+  }) =>
+    httpRequest<CopilotBatchResult>('/api/ai/copilot/execute-batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  cancelCopilotBatch: (payload: {
+    conversationId?: string;
+    messageId?: string;
+    scopeRole?: string;
+    proposals: CopilotActionProposal[];
+  }) =>
+    httpRequest<CopilotBatchResult>('/api/ai/copilot/proposals/cancel-batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  exportCopilotBulkData: async (payload: {
+    dataset: string;
+    format: 'csv' | 'json' | 'xlsx' | 'pdf';
+    conversationId?: string;
+  }): Promise<{ filename: string; rowCount: number | null }> => {
+    const response = await fetchWithAuthRetry('/api/ai/copilot/export-bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? '';
+      const errData = contentType.includes('application/json')
+        ? await response.json().catch(() => null)
+        : null;
+      const message =
+        (errData && typeof errData.error === 'string' && errData.error) ||
+        (errData && typeof errData.detail === 'string' && errData.detail) ||
+        `Export failed (${response.status})`;
+      throw new Error(message);
+    }
+
+    const rowCountHeader = response.headers.get('x-export-row-count');
+    const rowCount =
+      rowCountHeader !== null && /^\d+$/.test(rowCountHeader.trim())
+        ? Number.parseInt(rowCountHeader.trim(), 10)
+        : null;
+
+    if (payload.format === 'pdf' || payload.format === 'xlsx') {
+      const envelope = (await response.json()) as {
+        dataset: string;
+        exportedAtUtc: string;
+        role: string;
+        rowCount: number;
+        columns?: string[];
+        rows?: string[][];
+      };
+      const exporters = await import('../../features/ai/utils/aiExporters');
+      const datasetPayload = {
+        dataset: envelope.dataset || payload.dataset,
+        exportedAtUtc: envelope.exportedAtUtc || new Date().toISOString(),
+        role: envelope.role || 'User',
+        rowCount: envelope.rowCount ?? rowCount ?? 0,
+        columns: envelope.columns ?? [],
+        rows: envelope.rows ?? [],
+      };
+      const filename =
+        payload.format === 'pdf'
+          ? exporters.exportBulkDatasetPdf(datasetPayload)
+          : exporters.exportBulkDatasetXlsx(datasetPayload);
+      return { filename, rowCount: datasetPayload.rowCount };
+    }
+
+    const blob = await response.blob();
+    const fallbackName = sanitizeDownloadName(`${payload.dataset}-export`, payload.format);
+    const filename = parseSseFilename(
+      response.headers.get('content-disposition'),
+      fallbackName
+    );
+
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+    return { filename, rowCount };
+  },
+
+  getCopilotAudit: (limit?: number, signal?: AbortSignal) =>
+    httpRequest<CopilotActionAuditEntry[]>(
+      `/api/ai/copilot/audit${buildQueryString({ limit })}`,
+      { signal }
+    ),
+
+  getCopilotMemories: (signal?: AbortSignal) =>
+    httpRequest<CopilotMemoryItem[]>('/api/ai/copilot/memories', { signal }),
+
+  createCopilotMemory: (payload: { category: string; content: string }) =>
+    httpRequest<CopilotMemoryItem>('/api/ai/copilot/memories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCopilotMemory: (memoryId: string) =>
+    httpRequest<void>(`/api/ai/copilot/memories/${encodeURIComponent(memoryId)}`, {
+      method: 'DELETE',
+    }),
+
+  exportCopilotServerReport: async (payload: {
+    title: string;
+    content: string;
+    format: 'md' | 'json';
+    conversationId?: string;
+  }): Promise<void> => {
+    const response = await fetchWithAuthRetry('/api/ai/copilot/export-report', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? '';
+      const errData = contentType.includes('application/json')
+        ? await response.json().catch(() => null)
+        : null;
+      const message =
+        (errData && typeof errData.error === 'string' && errData.error) ||
+        (errData && typeof errData.detail === 'string' && errData.detail) ||
+        `Export failed (${response.status})`;
+      throw new Error(message);
+    }
+
+    const blob = await response.blob();
+    const fallbackName = sanitizeDownloadName(payload.title, payload.format);
+    const filename = parseSseFilename(
+      response.headers.get('content-disposition'),
+      fallbackName
+    );
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
 };

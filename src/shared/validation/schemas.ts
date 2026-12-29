@@ -1,6 +1,8 @@
 import * as yup from 'yup';
 import {
+  BLOOD_GROUP_OPTIONS,
   GENDER_OPTIONS,
+  MARITAL_STATUS_OPTIONS,
   PREAUTH_STATUS_OPTIONS,
   URGENCY_OPTIONS,
   type PatientGender,
@@ -12,11 +14,39 @@ import {
 
 const USER_ROLES: UserRole[] = ['FrontDesk', 'Doctor', 'Admin', 'Patient'];
 const REGISTRATION_SOURCES: RegistrationSource[] = ['Manual', 'AI'];
+const MIN_DOB_ISO = '1900-01-01';
+const MAX_ESTIMATED_COST = 10_000_000;
+const PHONE_ALLOWED_REGEX = /^[0-9+\-().\s]+$/;
+const PASSWORD_COMPLEXITY_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).+$/;
 
-function isNotFutureDate(value?: string): boolean {
+function isRealIsoDate(value?: string): boolean {
   if (!value) return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    !Number.isNaN(date.getTime()) &&
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function isValidDateOfBirth(value?: string): boolean {
+  if (!isRealIsoDate(value)) return false;
   const today = new Date().toISOString().slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && value <= today;
+  return value! >= MIN_DOB_ISO && value! <= today;
+}
+
+function isValidPhone(value?: string): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!PHONE_ALLOWED_REGEX.test(trimmed)) return false;
+  const digitCount = trimmed.replace(/\D/g, '').length;
+  return digitCount >= 7;
 }
 
 export const loginSchema = yup.object({
@@ -24,8 +54,12 @@ export const loginSchema = yup.object({
     .string()
     .trim()
     .required('Email address is required.')
-    .email('Enter a valid email address.'),
-  password: yup.string().required('Password is required.'),
+    .email('Enter a valid email address.')
+    .max(256, 'Email must be 256 characters or fewer.'),
+  password: yup
+    .string()
+    .required('Password is required.')
+    .max(128, 'Password must be 128 characters or fewer.'),
 });
 
 export type LoginFormValues = yup.InferType<typeof loginSchema>;
@@ -46,8 +80,17 @@ export const registerUserSchema = yup.object({
   password: yup
     .string()
     .required('Password is required.')
+    .test(
+      'not-whitespace-only',
+      'Password cannot be whitespace only.',
+      (val) => Boolean(val && val.trim().length > 0)
+    )
     .min(8, 'Password must be at least 8 characters.')
-    .max(128, 'Password must be 128 characters or fewer.'),
+    .max(128, 'Password must be 128 characters or fewer.')
+    .matches(
+      PASSWORD_COMPLEXITY_REGEX,
+      'Password must include an uppercase letter, a lowercase letter, and a number.'
+    ),
   role: yup
     .mixed<UserRole>()
     .oneOf(USER_ROLES, 'Select a valid role.')
@@ -72,33 +115,68 @@ export const patientDemographicsSchema = yup.object({
   dateOfBirth: yup
     .string()
     .required('Date of birth is required.')
-    .test('valid-dob', 'Date of birth cannot be in the future.', isNotFutureDate),
+    .test(
+      'valid-dob',
+      'Enter a valid date of birth between 1900-01-01 and today.',
+      isValidDateOfBirth
+    ),
   gender: yup
     .mixed<PatientGender>()
     .oneOf(GENDER_OPTIONS, 'Select a valid gender.')
     .required('Gender is required.'),
-  maritalStatus: yup.string().trim().max(32).default(''),
+  maritalStatus: yup
+    .string()
+    .trim()
+    .max(32)
+    .test(
+      'valid-marital-status',
+      'Select a valid marital status.',
+      (val) => !val || MARITAL_STATUS_OPTIONS.includes(val)
+    )
+    .default(''),
   preferredLanguage: yup.string().trim().max(64).default(''),
-  bloodGroup: yup.string().trim().max(10).default(''),
+  bloodGroup: yup
+    .string()
+    .trim()
+    .max(10)
+    .test(
+      'valid-blood-group',
+      'Select a valid blood group.',
+      (val) => !val || BLOOD_GROUP_OPTIONS.includes(val)
+    )
+    .default(''),
   phone: yup
     .string()
     .trim()
     .required('Primary phone is required.')
-    .min(7, 'Enter a valid phone number.')
-    .max(32, 'Phone must be 32 characters or fewer.'),
-  alternatePhone: yup.string().trim().max(32).default(''),
+    .max(32, 'Phone must be 32 characters or fewer.')
+    .test(
+      'valid-phone',
+      'Enter a valid phone number with at least 7 digits.',
+      isValidPhone
+    ),
+  alternatePhone: yup
+    .string()
+    .trim()
+    .max(32, 'Alternate phone must be 32 characters or fewer.')
+    .test(
+      'optional-phone',
+      'Enter a valid phone number with at least 7 digits.',
+      (val) => !val || isValidPhone(val)
+    )
+    .default(''),
   email: yup
     .string()
     .trim()
     .test('optional-email', 'Enter a valid email address.', (val) => !val || yup.string().email().isValidSync(val))
-    .max(256)
+    .max(256, 'Email must be 256 characters or fewer.')
     .default(''),
   addressLine1: yup
     .string()
     .trim()
     .required('Street address is required.')
     .max(200, 'Address must be 200 characters or fewer.'),
-  addressLine2: yup.string().trim().max(200).default(''),
+  addressLine2: yup.string().trim().max(200, 'Apartment / suite must be 200 characters or fewer.').default(''),
   city: yup
     .string()
     .trim()
@@ -115,14 +193,59 @@ export const patientDemographicsSchema = yup.object({
     .required('Postal code is required.')
     .min(3, 'Enter a valid postal code.')
     .max(24, 'Postal code must be 24 characters or fewer.'),
-  country: yup.string().trim().max(100).default('United States'),
-  emergencyContactName: yup.string().trim().max(150).default(''),
-  emergencyContactPhone: yup.string().trim().max(32).default(''),
-  emergencyContactRelation: yup.string().trim().max(64).default(''),
-  allergies: yup.string().trim().max(500).default(''),
-  primaryInsuranceProvider: yup.string().trim().max(150).default(''),
-  insurancePolicyNumber: yup.string().trim().max(100).default(''),
-  insuranceGroupNumber: yup.string().trim().max(100).default(''),
+  country: yup.string().trim().max(100, 'Country must be 100 characters or fewer.').default('United States'),
+  emergencyContactName: yup
+    .string()
+    .trim()
+    .max(150, 'Emergency contact name must be 150 characters or fewer.')
+    .test(
+      'ec-name-required-when-phone',
+      'Emergency contact name is required when a phone number is provided.',
+      function (val) {
+        const ecPhone = String(this.parent?.emergencyContactPhone ?? '').trim();
+        return !ecPhone || Boolean(val && val.trim().length > 0);
+      }
+    )
+    .default(''),
+  emergencyContactPhone: yup
+    .string()
+    .trim()
+    .max(32, 'Emergency phone must be 32 characters or fewer.')
+    .test(
+      'optional-ec-phone',
+      'Enter a valid phone number with at least 7 digits.',
+      (val) => !val || isValidPhone(val)
+    )
+    .default(''),
+  emergencyContactRelation: yup
+    .string()
+    .trim()
+    .max(64, 'Relationship must be 64 characters or fewer.')
+    .default(''),
+  allergies: yup.string().trim().max(500, 'Allergies must be 500 characters or fewer.').default(''),
+  primaryInsuranceProvider: yup
+    .string()
+    .trim()
+    .max(150, 'Insurance provider must be 150 characters or fewer.')
+    .test(
+      'provider-required-when-policy',
+      'Primary insurance provider is required when a policy number is provided.',
+      function (val) {
+        const policy = String(this.parent?.insurancePolicyNumber ?? '').trim();
+        return !policy || Boolean(val && val.trim().length > 0);
+      }
+    )
+    .default(''),
+  insurancePolicyNumber: yup
+    .string()
+    .trim()
+    .max(100, 'Policy number must be 100 characters or fewer.')
+    .default(''),
+  insuranceGroupNumber: yup
+    .string()
+    .trim()
+    .max(100, 'Group number must be 100 characters or fewer.')
+    .default(''),
   registrationSource: yup
     .mixed<RegistrationSource>()
     .oneOf(REGISTRATION_SOURCES)
@@ -143,7 +266,7 @@ export const createPreAuthSchema = yup.object({
     .trim()
     .required('Policy number is required.')
     .max(100, 'Policy number must be 100 characters or fewer.'),
-  groupNumber: yup.string().trim().max(100).default(''),
+  groupNumber: yup.string().trim().max(100, 'Group number must be 100 characters or fewer.').default(''),
   requestingPhysician: yup
     .string()
     .trim()
@@ -177,7 +300,7 @@ export const createPreAuthSchema = yup.object({
   requestedServiceDate: yup
     .string()
     .required('Requested service date is required.')
-    .matches(/^\d{4}-\d{2}-\d{2}$/, 'Select a valid service date.'),
+    .test('valid-service-date', 'Select a valid calendar service date.', isRealIsoDate),
   urgencyLevel: yup
     .mixed<UrgencyLevel>()
     .oneOf(URGENCY_OPTIONS, 'Select a valid urgency level.')
@@ -185,17 +308,22 @@ export const createPreAuthSchema = yup.object({
   estimatedCostText: yup
     .string()
     .trim()
-    .test('valid-cost', 'Estimated cost must be a valid non-negative number.', (val) => {
-      if (!val) return true;
-      const num = Number(val);
-      return !Number.isNaN(num) && num >= 0;
-    })
+    .test(
+      'valid-cost',
+      'Estimated cost must be a valid number between 0 and 10,000,000.',
+      (val) => {
+        if (!val) return true;
+        const num = Number(val);
+        return Number.isFinite(num) && num >= 0 && num <= MAX_ESTIMATED_COST;
+      }
+    )
     .default(''),
   clinicalJustification: yup
     .string()
     .trim()
     .required('Clinical justification is required.')
-    .min(10, 'Provide at least 10 characters of clinical justification.'),
+    .min(10, 'Provide at least 10 characters of clinical justification.')
+    .max(4000, 'Clinical justification must be 4000 characters or fewer.'),
 });
 
 export type CreatePreAuthFormValues = yup.InferType<typeof createPreAuthSchema>;
@@ -209,11 +337,29 @@ export const updatePreAuthStatusSchema = yup.object({
     .string()
     .trim()
     .max(100, 'Authorization code must be 100 characters or fewer.')
+    .test(
+      'code-required-when-approved',
+      'Payer authorization code is required when approving a request.',
+      function (val) {
+        return this.parent?.status !== 'Approved' || Boolean(val && val.trim().length > 0);
+      }
+    )
     .default(''),
   reviewerNotes: yup
     .string()
     .trim()
     .max(1000, 'Reviewer notes must be 1000 characters or fewer.')
+    .test(
+      'notes-required-for-status',
+      'Reviewer notes are required when status is Denied or More Info Required.',
+      function (val) {
+        const status = this.parent?.status;
+        if (status === 'Denied' || status === 'More Info Required') {
+          return Boolean(val && val.trim().length > 0);
+        }
+        return true;
+      }
+    )
     .default(''),
 });
 

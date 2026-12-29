@@ -32,6 +32,12 @@ public interface IApplicationWriteDbContext
     /// <summary>Gets the tracked set of Scopilot messages.</summary>
     DbSet<CopilotMessage> CopilotMessages { get; }
 
+    /// <summary>Gets the tracked set of Scopilot action audit entries.</summary>
+    DbSet<CopilotActionAudit> CopilotActionAudits { get; }
+
+    /// <summary>Gets the tracked set of Scopilot cross-chat memory items.</summary>
+    DbSet<CopilotMemory> CopilotMemories { get; }
+
     /// <summary>Generates the next unique Medical Record Number from the SQL Server sequence.</summary>
     Task<string> GenerateNextMrnAsync(CancellationToken ct = default);
 

@@ -1,10 +1,11 @@
-using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using SmarterHealth.Api.Common;
+using SmarterHealth.Api.Services;
+using SmarterHealth.Api.Services.Copilot;
 using SmarterHealth.Application.Abstractions;
 using SmarterHealth.Application.Abstractions.Hrms;
 using SmarterHealth.Domain.Entities;
@@ -13,16 +14,18 @@ using SmarterHealth.Domain.Enums;
 namespace SmarterHealth.Api.Controllers;
 
 /// <summary>
-/// Role-scoped RAG-enabled Gemini AI copilot with persistent SQL Server chat history.
+/// Role-scoped Smart RAG-enabled Gemini AI copilot with persistent SQL Server chat history,
+/// cross-chat memory, true SSE streaming, and safe Proposal -&gt; Confirm -&gt; Execute write proposals.
 /// HRMS data is accessed exclusively via modular Dapper repositories.
 /// </summary>
 [Route("api/ai/copilot")]
 [Authorize]
-public sealed class CopilotController(
+public sealed partial class CopilotController(
     IApplicationReadDbContext readDb,
     IApplicationWriteDbContext writeDb,
     IHrmsEmployeeRepository hrmsEmployees,
     IHrmsLeaveRepository hrmsLeaves,
+    IHrmsAttendanceRepository hrmsAttendance,
     IHrmsPayrollRepository hrmsPayroll,
     ICurrentUserService currentUser,
     IHttpClientFactory httpClientFactory,
@@ -32,32 +35,13 @@ public sealed class CopilotController(
     private const int MaxPromptLength = 4000;
     private const int MaxAttachmentBase64Length = 14_000_000;
     private const int MaxAttachmentTextLength = 30_000;
-    private const int MaxHistoryTurnsForContext = 8;
-    private static readonly TimeSpan PerAttemptTimeout = TimeSpan.FromSeconds(20);
-
-    private static int _keyCursor;
-
-    private static readonly string[] DefaultFallbackModels =
-    [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-flash-lite-latest",
-        "gemini-3.8-flash"
-    ];
+    private const int MaxMemoryLength = 500;
+    private const int MaxConversationTitleLength = 120;
+    private const int MaxActiveSectionLength = 80;
 
     private static readonly HashSet<string> AllowedBinaryMimes = new(StringComparer.OrdinalIgnoreCase)
     {
         "image/jpeg", "image/png", "image/webp", "application/pdf"
-    };
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
-
-    private static readonly JsonSerializerOptions CamelJsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
     /// <summary>Describes the data scopes, switchable badges, and starter prompts allowed for the authenticated role.</summary>
@@ -69,6 +53,29 @@ public sealed class CopilotController(
         IReadOnlyList<string> AllowedScopes,
         IReadOnlyList<string> RestrictedScopes,
         IReadOnlyList<string> StarterPrompts);
+
+    /// <summary>User-configurable Scopilot runtime controls supplied with chat requests.</summary>
+    public sealed record CopilotSettingsDto(
+        bool WriteAccessEnabled = true,
+        bool MemoryEnabled = true,
+        bool RagContextEnabled = true,
+        int HistoryTurns = 8,
+        string ResponseStyle = "balanced",
+        bool AutoFollowUps = true);
+
+    /// <summary>Saved cross-chat memory item owned by a user and role.</summary>
+    public sealed record CopilotMemoryDto(
+        Guid MemoryId,
+        string Category,
+        string Content,
+        DateTime CreatedAt,
+        DateTime UpdatedAt);
+
+    /// <summary>Request payload to manually create a persistent cross-chat memory note.</summary>
+    public sealed record CreateMemoryRequest(
+        string Category,
+        string Content,
+        string? ScopeRole = null);
 
     /// <summary>Summary metadata for a saved Scopilot conversation.</summary>
     public sealed record CopilotConversationSummaryDto(
@@ -114,7 +121,8 @@ public sealed class CopilotController(
         string? AttachmentName,
         string? AttachmentMimeType,
         string? AttachmentBase64,
-        string? AttachmentText);
+        string? AttachmentText,
+        CopilotSettingsDto? Settings = null);
 
     /// <summary>RAG citation describing which data source grounded the answer.</summary>
     public sealed record RagSourceDto(string Kind, string Label, int Count);
@@ -153,47 +161,30 @@ public sealed class CopilotController(
         Guid? ConversationId = null,
         string? ConversationTitle = null,
         Guid? MessageId = null,
-        string? RoleScope = null);
+        string? RoleScope = null,
+        CopilotActionProposalDto? ProposedAction = null,
+        string? MemorySaved = null,
+        IReadOnlyList<CopilotActionProposalDto>? ProposedActions = null);
 
-    private sealed class GeminiEnvelope
-    {
-        public string? Reply { get; set; }
-        public string? ReportTitle { get; set; }
-        public List<CopilotChartDto>? Charts { get; set; }
-        public CopilotTableDto? Table { get; set; }
-        public List<CopilotSlideDto>? Slides { get; set; }
-        public List<string>? SuggestedFollowUps { get; set; }
-    }
+    private CopilotRagService CreateRagService() =>
+        new(readDb, writeDb, hrmsEmployees, hrmsLeaves, hrmsAttendance, hrmsPayroll, currentUser);
 
-    private sealed record RagBundle(
-        string ContextText,
-        List<RagSourceDto> Sources,
-        List<CopilotChartDto> DefaultCharts,
-        CopilotTableDto? DefaultTable,
-        List<CopilotSlideDto> DefaultSlides,
-        string DefaultSummary);
-
-    private sealed record RolePolicy(
-        string Role,
-        string ScopeLabel,
-        IReadOnlyList<string> AllowedScopes,
-        IReadOnlyList<string> RestrictedScopes,
-        string SystemBoundaryRule,
-        IReadOnlyList<string> StarterPrompts);
+    private CopilotGeminiClient CreateGeminiClient() =>
+        new(httpClientFactory, configuration, logger);
 
     /// <summary>Returns the current user's role-based Scopilot capabilities, switchable scope badges, and starter prompts.</summary>
     [HttpGet("capabilities")]
     public ActionResult<CopilotCapabilitiesDto> GetCapabilities([FromQuery] string? scopeRole)
     {
         var actualRole = currentUser.Role ?? UserRoles.Patient;
-        var switchable = GetSwitchableRoles(actualRole);
-        var effectiveRole = ResolveEffectiveRole(actualRole, scopeRole);
+        var switchable = CopilotPolicyProvider.GetSwitchableRoles(actualRole);
+        var effectiveRole = CopilotPolicyProvider.ResolveEffectiveRole(actualRole, scopeRole);
         if (effectiveRole is null)
         {
             return Forbid();
         }
 
-        var policy = GetRolePolicy(effectiveRole);
+        var policy = CopilotPolicyProvider.GetRolePolicy(effectiveRole);
         return Ok(new CopilotCapabilitiesDto(
             policy.Role,
             actualRole,
@@ -202,6 +193,169 @@ public sealed class CopilotController(
             policy.AllowedScopes,
             policy.RestrictedScopes,
             policy.StarterPrompts));
+    }
+
+    /// <summary>Lists persisted active cross-chat memories owned by the authenticated user and effective role.</summary>
+    [HttpGet("memories")]
+    public async Task<ActionResult<IReadOnlyList<CopilotMemoryDto>>> GetMemories(
+        [FromQuery] string? scopeRole,
+        CancellationToken ct)
+    {
+        if (currentUser.UserId is null)
+        {
+            return Unauthorized();
+        }
+
+        var actualRole = currentUser.Role ?? UserRoles.Patient;
+        var effectiveRole = CopilotPolicyProvider.ResolveEffectiveRole(actualRole, scopeRole);
+        if (effectiveRole is null)
+        {
+            return Forbid();
+        }
+
+        var userId = currentUser.UserId.Value;
+        var rawMemories = await readDb.CopilotMemories
+            .Where(m => m.UserId == userId && m.UserRole == effectiveRole && m.IsActive)
+            .OrderByDescending(m => m.UpdatedAt)
+            .Take(100)
+            .Select(m => new
+            {
+                m.MemoryId,
+                m.Category,
+                m.Content,
+                m.CreatedAt,
+                m.UpdatedAt
+            })
+            .ToListAsync(ct);
+
+        var memories = rawMemories
+            .Select(m => new CopilotMemoryDto(
+                m.MemoryId,
+                m.Category,
+                m.Content,
+                AsUtc(m.CreatedAt),
+                AsUtc(m.UpdatedAt)))
+            .ToList();
+
+        return Ok(memories);
+    }
+
+    /// <summary>Creates a custom persistent cross-chat memory note for the authenticated user and effective role.</summary>
+    [HttpPost("memories")]
+    public async Task<ActionResult<CopilotMemoryDto>> CreateMemory(
+        [FromBody] CreateMemoryRequest request,
+        CancellationToken ct)
+    {
+        if (currentUser.UserId is null)
+        {
+            return Unauthorized();
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Content))
+        {
+            return BadRequest(new { error = "Memory content is required." });
+        }
+
+        var cleanContent = request.Content.ReplaceLineEndings(" ").Trim();
+        if (cleanContent.Length < 3)
+        {
+            return BadRequest(new { error = "Memory content must be at least 3 characters." });
+        }
+        if (cleanContent.Length > MaxMemoryLength)
+        {
+            return BadRequest(new { error = $"Memory content must be {MaxMemoryLength} characters or fewer." });
+        }
+
+        var actualRole = currentUser.Role ?? UserRoles.Patient;
+        var effectiveRole = CopilotPolicyProvider.ResolveEffectiveRole(actualRole, request.ScopeRole);
+        if (effectiveRole is null)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                error = $"Role '{actualRole}' is not permitted to create memories for scope '{request.ScopeRole}'."
+            });
+        }
+
+        string category;
+        if (string.IsNullOrWhiteSpace(request.Category))
+        {
+            category = CopilotMemory.CategoryNote;
+        }
+        else
+        {
+            var normalizedCategory = request.Category.Trim().ToLowerInvariant();
+            if (normalizedCategory is not (
+                CopilotMemory.CategoryPreference or
+                CopilotMemory.CategoryFact or
+                CopilotMemory.CategoryWorkflow or
+                CopilotMemory.CategoryNote))
+            {
+                return BadRequest(new
+                {
+                    error = "Invalid memory category. Allowed values: preference, fact, workflow, note."
+                });
+            }
+            category = normalizedCategory;
+        }
+
+        var userId = currentUser.UserId.Value;
+        var normalized = cleanContent.ToLowerInvariant();
+        var existing = await writeDb.CopilotMemories
+            .Where(m => m.UserId == userId && m.UserRole == effectiveRole && m.IsActive)
+            .OrderByDescending(m => m.UpdatedAt)
+            .Take(100)
+            .ToListAsync(ct);
+
+        var match = existing.FirstOrDefault(m =>
+            string.Equals(m.Content.Trim().ToLowerInvariant(), normalized, StringComparison.Ordinal));
+
+        if (match is not null)
+        {
+            match.UpdateContent(cleanContent);
+            await writeDb.SaveChangesAsync(ct);
+            return Ok(new CopilotMemoryDto(match.MemoryId, match.Category, match.Content, AsUtc(match.CreatedAt), AsUtc(match.UpdatedAt)));
+        }
+
+        var memory = CopilotMemory.Create(userId, effectiveRole, category, cleanContent);
+        writeDb.CopilotMemories.Add(memory);
+        await writeDb.SaveChangesAsync(ct);
+
+        return StatusCode(StatusCodes.Status201Created, new CopilotMemoryDto(
+            memory.MemoryId,
+            memory.Category,
+            memory.Content,
+            AsUtc(memory.CreatedAt),
+            AsUtc(memory.UpdatedAt)));
+    }
+
+    /// <summary>Soft-deactivates a saved cross-chat memory owned by the authenticated user.</summary>
+    [HttpDelete("memories/{memoryId:guid}")]
+    public async Task<IActionResult> DeleteMemory(Guid memoryId, CancellationToken ct)
+    {
+        if (currentUser.UserId is null)
+        {
+            return Unauthorized();
+        }
+
+        var userId = currentUser.UserId.Value;
+        var actualRole = currentUser.Role ?? UserRoles.Patient;
+        var switchable = CopilotPolicyProvider.GetSwitchableRoles(actualRole).ToList();
+
+        var memory = await writeDb.CopilotMemories
+            .FirstOrDefaultAsync(m =>
+                m.MemoryId == memoryId &&
+                m.UserId == userId &&
+                switchable.Contains(m.UserRole) &&
+                m.IsActive, ct);
+
+        if (memory is null)
+        {
+            return NotFound(new { error = "Memory not found." });
+        }
+
+        memory.Deactivate();
+        await writeDb.SaveChangesAsync(ct);
+        return NoContent();
     }
 
     /// <summary>Lists persisted Scopilot conversations owned by the authenticated user and role.</summary>
@@ -237,7 +391,9 @@ public sealed class CopilotController(
         {
             LastMessagePreview = i.LastMessagePreview is { Length: > 90 }
                 ? i.LastMessagePreview[..90] + "…"
-                : i.LastMessagePreview
+                : i.LastMessagePreview,
+            CreatedAt = AsUtc(i.CreatedAt),
+            UpdatedAt = AsUtc(i.UpdatedAt)
         }).ToList();
 
         return Ok(trimmed);
@@ -252,6 +408,16 @@ public sealed class CopilotController(
         if (currentUser.UserId is null)
         {
             return Unauthorized();
+        }
+
+        if (!string.IsNullOrWhiteSpace(request?.Title) && request.Title.Trim().Length > MaxConversationTitleLength)
+        {
+            return BadRequest(new { error = $"Title must be {MaxConversationTitleLength} characters or fewer." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request?.ActiveSection) && request.ActiveSection.Trim().Length > MaxActiveSectionLength)
+        {
+            return BadRequest(new { error = $"Active section must be {MaxActiveSectionLength} characters or fewer." });
         }
 
         var role = currentUser.Role ?? UserRoles.Patient;
@@ -273,8 +439,8 @@ public sealed class CopilotController(
                 conversation.ActiveSection,
                 0,
                 null,
-                conversation.CreatedAt,
-                conversation.UpdatedAt));
+                AsUtc(conversation.CreatedAt),
+                AsUtc(conversation.UpdatedAt)));
     }
 
     /// <summary>Returns a single Scopilot conversation and its message history if owned by the caller.</summary>
@@ -313,7 +479,28 @@ public sealed class CopilotController(
                 {
                     try
                     {
-                        parsedResponse = JsonSerializer.Deserialize<CopilotResponse>(m.PayloadJson, JsonOptions);
+                        parsedResponse = JsonSerializer.Deserialize<CopilotResponse>(m.PayloadJson, CopilotPolicyProvider.JsonOptions);
+                        if (parsedResponse?.ProposedAction?.ResolvedAt is DateTime resolvedAt)
+                        {
+                            parsedResponse = parsedResponse with
+                            {
+                                ProposedAction = parsedResponse.ProposedAction with
+                                {
+                                    ResolvedAt = AsUtc(resolvedAt)
+                                }
+                            };
+                        }
+                        if (parsedResponse?.ProposedActions is { Count: > 0 } actions)
+                        {
+                            parsedResponse = parsedResponse with
+                            {
+                                ProposedActions = actions
+                                    .Select(a => a.ResolvedAt is DateTime stepResolvedAt
+                                        ? a with { ResolvedAt = AsUtc(stepResolvedAt) }
+                                        : a)
+                                    .ToList()
+                            };
+                        }
                     }
                     catch
                     {
@@ -326,7 +513,7 @@ public sealed class CopilotController(
                     m.SenderRole,
                     m.Content,
                     m.AttachmentName,
-                    m.CreatedAt,
+                    AsUtc(m.CreatedAt),
                     parsedResponse);
             })
             .ToList();
@@ -336,8 +523,8 @@ public sealed class CopilotController(
             conversation.Title,
             conversation.ActiveSection,
             conversation.UserRole,
-            conversation.CreatedAt,
-            conversation.UpdatedAt,
+            AsUtc(conversation.CreatedAt),
+            AsUtc(conversation.UpdatedAt),
             messages));
     }
 
@@ -356,6 +543,11 @@ public sealed class CopilotController(
         if (string.IsNullOrWhiteSpace(request.Title))
         {
             return BadRequest(new { error = "Title is required." });
+        }
+
+        if (request.Title.Trim().Length > MaxConversationTitleLength)
+        {
+            return BadRequest(new { error = $"Title must be {MaxConversationTitleLength} characters or fewer." });
         }
 
         var userId = currentUser.UserId.Value;
@@ -393,8 +585,8 @@ public sealed class CopilotController(
             conversation.ActiveSection,
             conversation.Messages.Count,
             lastPreview,
-            conversation.CreatedAt,
-            conversation.UpdatedAt));
+            AsUtc(conversation.CreatedAt),
+            AsUtc(conversation.UpdatedAt)));
     }
 
     /// <summary>Deletes a Scopilot conversation and its persisted messages.</summary>
@@ -425,62 +617,312 @@ public sealed class CopilotController(
         return NoContent();
     }
 
-    /// <summary>Queries the role-scoped RAG copilot and persists the turn to chat history.</summary>
+    /// <summary>Queries the role-scoped Smart RAG copilot and persists the turn to chat history.</summary>
     [HttpPost("ask")]
     [EnableRateLimiting("ai-extract")]
     public async Task<ActionResult<CopilotResponse>> Ask([FromBody] CopilotRequest request, CancellationToken ct)
     {
+        var (turn, errorResult) = await ValidateAndPrepareTurnAsync(request, ct);
+        if (errorResult is not null)
+        {
+            return errorResult;
+        }
+
+        var ragService = CreateRagService();
+        var slashResult = CopilotTools.TryParseSlashCommand(
+            request.Prompt,
+            turn!.EffectiveRole,
+            turn.CanProposeWrites,
+            turn.Settings.MemoryEnabled);
+        if (slashResult is not null)
+        {
+            var slashResponse = await BuildSlashCommandResponseAsync(slashResult, turn, ragService, ct);
+            slashResponse = await PersistAssistantMessageAsync(turn.Conversation, slashResponse, ct);
+            return Ok(slashResponse);
+        }
+
+        var plan = ragService.ClassifyQuery(request.Prompt);
+        var memoryBlock = turn.Settings.MemoryEnabled
+            ? await ragService.LoadMemoryContextAsync(turn.UserId, turn.EffectiveRole, ct)
+            : string.Empty;
+
+        CopilotResponse responsePayload;
+        var restrictionReply = CopilotPolicyProvider.CheckRoleRestriction(request.Prompt, turn.Policy);
+        if (restrictionReply is not null)
+        {
+            responsePayload = CopilotPolicyProvider.BuildRestrictionResponse(restrictionReply, turn);
+        }
+        else
+        {
+            var rag = turn.Settings.RagContextEnabled
+                ? await ragService.BuildRagBundleAsync(request.Prompt, turn.EffectiveRole, plan, ct)
+                : CopilotPolicyProvider.BuildDisabledRagBundle();
+
+            var geminiClient = CreateGeminiClient();
+            responsePayload = await geminiClient.GenerateStructuredResponseAsync(request, turn, plan, rag, ragService, memoryBlock, ct);
+            if (turn.IsFirstTurn && !string.IsNullOrWhiteSpace(responsePayload.ConversationTitle))
+            {
+                turn.Conversation.Rename(responsePayload.ConversationTitle);
+            }
+            responsePayload = responsePayload with
+            {
+                ConversationId = turn.Conversation.ConversationId,
+                ConversationTitle = turn.Conversation.Title,
+                RoleScope = turn.Policy.ScopeLabel,
+                SuggestedFollowUps = turn.Settings.AutoFollowUps ? responsePayload.SuggestedFollowUps : []
+            };
+        }
+
+        responsePayload = await PersistAssistantMessageAsync(turn.Conversation, responsePayload, ct);
+        return Ok(responsePayload);
+    }
+
+    /// <summary>
+    /// Streams Scopilot responses over Server-Sent Events (SSE).
+    /// Conversational read turns stream live plain-Markdown tokens directly from Gemini
+    /// <c>streamGenerateContent?alt=sse</c>; structured turns (charts/tables/slides/actions)
+    /// execute the structured JSON call and stream the finalized reply with zero broken JSON.
+    /// </summary>
+    [HttpPost("stream")]
+    [EnableRateLimiting("ai-extract")]
+    public async Task Stream([FromBody] CopilotRequest request, CancellationToken ct)
+    {
+        var (turn, errorResult) = await ValidateAndPrepareTurnAsync(request, ct);
+        if (errorResult is not null)
+        {
+            await errorResult.ExecuteResultAsync(ControllerContext);
+            return;
+        }
+
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = "text/event-stream; charset=utf-8";
+        Response.Headers.CacheControl = "no-cache";
+        Response.Headers["X-Accel-Buffering"] = "no";
+        await Response.Body.FlushAsync(ct);
+
+        async Task WriteSseAsync(object payload)
+        {
+            var json = JsonSerializer.Serialize(payload, CopilotPolicyProvider.CamelJsonOptions);
+            await Response.WriteAsync($"data: {json}\n\n", ct);
+            await Response.Body.FlushAsync(ct);
+        }
+
+        try
+        {
+            await WriteSseAsync(new
+            {
+                type = "meta",
+                conversationId = turn!.Conversation.ConversationId,
+                conversationTitle = turn.Conversation.Title
+            });
+
+            var ragService = CreateRagService();
+            var slashResult = CopilotTools.TryParseSlashCommand(
+                request.Prompt,
+                turn.EffectiveRole,
+                turn.CanProposeWrites,
+                turn.Settings.MemoryEnabled);
+            if (slashResult is not null)
+            {
+                var slashResponse = await BuildSlashCommandResponseAsync(slashResult, turn, ragService, ct);
+                await CopilotGeminiClient.WriteChunkedDeltasAsync(slashResponse.Reply, WriteSseAsync);
+                slashResponse = await PersistAssistantMessageAsync(turn.Conversation, slashResponse, ct);
+                await WriteSseAsync(new { type = "done", response = slashResponse });
+                return;
+            }
+
+            var restrictionReply = CopilotPolicyProvider.CheckRoleRestriction(request.Prompt, turn.Policy);
+            if (restrictionReply is not null)
+            {
+                await CopilotGeminiClient.WriteChunkedDeltasAsync(restrictionReply, WriteSseAsync);
+                var restricted = CopilotPolicyProvider.BuildRestrictionResponse(restrictionReply, turn);
+                restricted = await PersistAssistantMessageAsync(turn.Conversation, restricted, ct);
+                await WriteSseAsync(new { type = "done", response = restricted });
+                return;
+            }
+
+            var plan = ragService.ClassifyQuery(request.Prompt);
+            var memoryBlock = turn.Settings.MemoryEnabled
+                ? await ragService.LoadMemoryContextAsync(turn.UserId, turn.EffectiveRole, ct)
+                : string.Empty;
+            var rag = turn.Settings.RagContextEnabled
+                ? await ragService.BuildRagBundleAsync(request.Prompt, turn.EffectiveRole, plan, ct)
+                : CopilotPolicyProvider.BuildDisabledRagBundle();
+
+            var needsStructured =
+                plan.WantsChart ||
+                plan.WantsTable ||
+                plan.WantsSlides ||
+                (turn.CanProposeWrites && (plan.WantsAction || CopilotPolicyProvider.LooksLikePendingActionFollowUp(request.Prompt, turn.PriorMessages)));
+
+            var geminiClient = CreateGeminiClient();
+            CopilotResponse finalResponse;
+            if (needsStructured)
+            {
+                finalResponse = await geminiClient.GenerateStructuredResponseAsync(request, turn, plan, rag, ragService, memoryBlock, ct);
+                if (turn.IsFirstTurn && !string.IsNullOrWhiteSpace(finalResponse.ConversationTitle))
+                {
+                    turn.Conversation.Rename(finalResponse.ConversationTitle);
+                }
+                finalResponse = finalResponse with
+                {
+                    ConversationId = turn.Conversation.ConversationId,
+                    ConversationTitle = turn.Conversation.Title,
+                    RoleScope = turn.Policy.ScopeLabel,
+                    SuggestedFollowUps = turn.Settings.AutoFollowUps ? finalResponse.SuggestedFollowUps : []
+                };
+                await CopilotGeminiClient.WriteChunkedDeltasAsync(finalResponse.Reply, WriteSseAsync);
+            }
+            else
+            {
+                var streamedText = await geminiClient.StreamPlainMarkdownFromGeminiAsync(request, turn, rag, memoryBlock, WriteSseAsync, ct);
+                string? memorySaved = null;
+                if (turn.Settings.MemoryEnabled)
+                {
+                    var explicitMem = CopilotPolicyProvider.TryExtractExplicitMemory(request.Prompt);
+                    if (explicitMem is not null)
+                    {
+                        memorySaved = await ragService.SaveMemoryCandidateAsync(
+                            turn.UserId,
+                            turn.EffectiveRole,
+                            CopilotMemory.CategoryPreference,
+                            explicitMem,
+                            turn.Conversation.ConversationId,
+                            ct);
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(streamedText))
+                {
+                    finalResponse = CopilotPolicyProvider.BuildFallbackResponse(rag, turn.Policy, plan, turn.Settings, "Gemini is temporarily unavailable.");
+                    finalResponse = finalResponse with
+                    {
+                        ConversationId = turn.Conversation.ConversationId,
+                        ConversationTitle = turn.Conversation.Title,
+                        RoleScope = turn.Policy.ScopeLabel,
+                        MemorySaved = memorySaved
+                    };
+                    await CopilotGeminiClient.WriteChunkedDeltasAsync(finalResponse.Reply, WriteSseAsync);
+                }
+                else
+                {
+                    var cleanedStreamText = streamedText.Trim();
+                    CopilotActionProposalDto? salvagedProposal = null;
+                    var leaked = CopilotTools.TryExtractLeakedActionTag(cleanedStreamText, turn.EffectiveRole, turn.CanProposeWrites);
+                    if (leaked is not null)
+                    {
+                        cleanedStreamText = leaked.CleanedReply;
+                        salvagedProposal = CopilotPolicyProvider.AuthorizeSalvagedProposal(leaked.ProposedAction, turn);
+                    }
+
+                    finalResponse = new CopilotResponse(
+                        Reply: cleanedStreamText,
+                        ReportTitle: turn.Conversation.Title,
+                        UsedGemini: true,
+                        Sources: (plan.AsksData && turn.Settings.RagContextEnabled) ? CopilotPolicyProvider.MapSources(rag.Sources) : [],
+                        Charts: [],
+                        Table: null,
+                        Slides: [],
+                        SuggestedFollowUps: [],
+                        ConversationId: turn.Conversation.ConversationId,
+                        ConversationTitle: turn.Conversation.Title,
+                        RoleScope: turn.Policy.ScopeLabel,
+                        ProposedAction: salvagedProposal,
+                        MemorySaved: memorySaved,
+                        ProposedActions: salvagedProposal is not null ? [salvagedProposal] : null);
+                }
+            }
+
+            finalResponse = await PersistAssistantMessageAsync(turn.Conversation, finalResponse, ct);
+            await WriteSseAsync(new { type = "done", response = finalResponse });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            logger.LogDebug("Scopilot SSE stream cancelled by client.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Scopilot SSE stream encountered an error.");
+            try
+            {
+                await WriteSseAsync(new { type = "error", error = "Scopilot encountered an error while streaming the response." });
+            }
+            catch
+            {
+                // Client disconnected while writing error event.
+            }
+        }
+    }
+
+    private async Task<(CopilotPolicyProvider.PreparedTurn? Turn, ActionResult? Error)> ValidateAndPrepareTurnAsync(
+        CopilotRequest request,
+        CancellationToken ct)
+    {
         if (currentUser.UserId is null)
         {
-            return Unauthorized();
+            return (null, Unauthorized());
         }
 
         if (string.IsNullOrWhiteSpace(request.Prompt))
         {
-            return BadRequest(new { error = "Prompt is required." });
+            return (null, BadRequest(new { error = "Prompt is required." }));
         }
 
         if (request.Prompt.Length > MaxPromptLength)
         {
-            return BadRequest(new { error = $"Prompt must be {MaxPromptLength} characters or fewer." });
+            return (null, BadRequest(new { error = $"Prompt must be {MaxPromptLength} characters or fewer." }));
         }
 
         if (!string.IsNullOrWhiteSpace(request.AttachmentBase64) &&
             request.AttachmentBase64.Length > MaxAttachmentBase64Length)
         {
-            return BadRequest(new { error = "Uploaded attachment exceeds the 10 MB limit." });
+            return (null, BadRequest(new { error = "Uploaded attachment exceeds the 10 MB limit." }));
         }
 
         if (!string.IsNullOrWhiteSpace(request.AttachmentText) &&
             request.AttachmentText.Length > MaxAttachmentTextLength)
         {
-            return BadRequest(new { error = "Uploaded text attachment exceeds the 30,000 character limit." });
+            return (null, BadRequest(new { error = "Uploaded text attachment exceeds the 30,000 character limit." }));
         }
 
         if (!string.IsNullOrWhiteSpace(request.AttachmentBase64) &&
             (string.IsNullOrWhiteSpace(request.AttachmentMimeType) ||
              !AllowedBinaryMimes.Contains(request.AttachmentMimeType.Trim())))
         {
-            return BadRequest(new { error = "Unsupported binary attachment type. Allowed: PDF, PNG, JPEG, WEBP." });
+            return (null, BadRequest(new { error = "Unsupported binary attachment type. Allowed: PDF, PNG, JPEG, WEBP." }));
         }
 
         var userId = currentUser.UserId.Value;
         var actualRole = currentUser.Role ?? UserRoles.Patient;
-        var effectiveRole = ResolveEffectiveRole(actualRole, request.ScopeRole);
+        var effectiveRole = CopilotPolicyProvider.ResolveEffectiveRole(actualRole, request.ScopeRole);
         if (effectiveRole is null)
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new
+            return (null, StatusCode(StatusCodes.Status403Forbidden, new
             {
                 error = $"Role '{actualRole}' is not permitted to switch to the '{request.ScopeRole}' scope."
-            });
+            }));
         }
 
-        var role = effectiveRole;
-        var policy = GetRolePolicy(role);
+        var settings = CopilotPolicyProvider.ResolveSettings(request.Settings);
+        var policy = CopilotPolicyProvider.GetRolePolicy(effectiveRole);
+        IReadOnlyList<string> allowedWriteActions = settings.WriteAccessEnabled
+            ? CopilotActionCatalog.GetAllowedActionsForRole(effectiveRole)
+                .Intersect(CopilotActionCatalog.GetAllowedActionsForRole(actualRole), StringComparer.OrdinalIgnoreCase)
+                .OrderBy(a => a, StringComparer.Ordinal)
+                .ToList()
+            : [];
+        if (string.Equals(effectiveRole, UserRoles.Patient, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(actualRole, UserRoles.Patient, StringComparison.OrdinalIgnoreCase))
+        {
+            allowedWriteActions = allowedWriteActions
+                .Where(a => string.Equals(a, "export.bulk", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        var canProposeWrites = allowedWriteActions.Count > 0;
 
-        // Load or create conversation scoped strictly to (UserId, actualRole)
         CopilotConversation conversation;
         var priorMessages = new List<CopilotMessage>();
+        var isFirstTurn = true;
 
         if (request.ConversationId.HasValue)
         {
@@ -493,20 +935,27 @@ public sealed class CopilotController(
 
             if (existing is null)
             {
-                return NotFound(new { error = "Conversation not found for your account and role." });
+                return (null, NotFound(new { error = "Conversation not found for your account and role." }));
             }
 
             conversation = existing;
-            priorMessages = await readDb.CopilotMessages
-                .Where(m => m.ConversationId == conversation.ConversationId)
-                .OrderByDescending(m => m.CreatedAt)
-                .Take(MaxHistoryTurnsForContext)
-                .OrderBy(m => m.CreatedAt)
-                .ToListAsync(ct);
+            var hasExistingMessages = await readDb.CopilotMessages
+                .AnyAsync(m => m.ConversationId == conversation.ConversationId, ct);
+            isFirstTurn = !hasExistingMessages;
 
-            if (priorMessages.Count == 0 && conversation.Title == "New conversation")
+            if (settings.HistoryTurns > 0 && hasExistingMessages)
             {
-                conversation.Rename(DeriveConversationTitle(request.Prompt));
+                priorMessages = await readDb.CopilotMessages
+                    .Where(m => m.ConversationId == conversation.ConversationId)
+                    .OrderByDescending(m => m.CreatedAt)
+                    .Take(settings.HistoryTurns)
+                    .OrderBy(m => m.CreatedAt)
+                    .ToListAsync(ct);
+            }
+
+            if (isFirstTurn && conversation.Title == "New conversation")
+            {
+                conversation.Rename(CopilotPolicyProvider.DeriveConversationTitle(request.Prompt));
             }
         }
         else
@@ -514,7 +963,7 @@ public sealed class CopilotController(
             conversation = CopilotConversation.Create(
                 userId,
                 actualRole,
-                DeriveConversationTitle(request.Prompt),
+                CopilotPolicyProvider.DeriveConversationTitle(request.Prompt),
                 request.ActiveSection);
             writeDb.CopilotConversations.Add(conversation);
         }
@@ -527,37 +976,26 @@ public sealed class CopilotController(
         writeDb.CopilotMessages.Add(userMessage);
         conversation.Touch();
 
-        // Check for explicit out-of-scope access attempts before calling Gemini
-        CopilotResponse responsePayload;
-        var restrictionReply = CheckRoleRestriction(request.Prompt, policy);
-        if (restrictionReply is not null)
-        {
-            responsePayload = new CopilotResponse(
-                Reply: restrictionReply,
-                ReportTitle: "Access Restricted",
-                UsedGemini: false,
-                Sources: [],
-                Charts: [],
-                Table: null,
-                Slides: [],
-                SuggestedFollowUps: policy.StarterPrompts.Take(3).ToList(),
-                ConversationId: conversation.ConversationId,
-                ConversationTitle: conversation.Title,
-                RoleScope: policy.ScopeLabel);
-        }
-        else
-        {
-            var rag = await BuildRagBundleAsync(request.Prompt, role, ct);
-            responsePayload = await GenerateResponseAsync(request, policy, rag, priorMessages, ct);
-            responsePayload = responsePayload with
-            {
-                ConversationId = conversation.ConversationId,
-                ConversationTitle = conversation.Title,
-                RoleScope = policy.ScopeLabel
-            };
-        }
+        return (new CopilotPolicyProvider.PreparedTurn(
+            userId,
+            actualRole,
+            effectiveRole,
+            policy,
+            settings,
+            canProposeWrites,
+            allowedWriteActions,
+            conversation,
+            isFirstTurn,
+            priorMessages,
+            userMessage), null);
+    }
 
-        var payloadJson = JsonSerializer.Serialize(responsePayload, CamelJsonOptions);
+    private async Task<CopilotResponse> PersistAssistantMessageAsync(
+        CopilotConversation conversation,
+        CopilotResponse responsePayload,
+        CancellationToken ct)
+    {
+        var payloadJson = JsonSerializer.Serialize(responsePayload, CopilotPolicyProvider.CamelJsonOptions);
         var assistantMessage = CopilotMessage.Create(
             conversation.ConversationId,
             "assistant",
@@ -568,750 +1006,50 @@ public sealed class CopilotController(
         conversation.Touch();
         await writeDb.SaveChangesAsync(ct);
 
-        responsePayload = responsePayload with { MessageId = assistantMessage.MessageId };
-        return Ok(responsePayload);
+        return responsePayload with { MessageId = assistantMessage.MessageId };
     }
 
-    private async Task<CopilotResponse> GenerateResponseAsync(
-        CopilotRequest request,
-        RolePolicy policy,
-        RagBundle rag,
-        List<CopilotMessage> priorMessages,
+    private async Task<CopilotResponse> BuildSlashCommandResponseAsync(
+        CopilotTools.SlashCommandResult slash,
+        CopilotPolicyProvider.PreparedTurn turn,
+        CopilotRagService ragService,
         CancellationToken ct)
     {
-        var apiKeys = GetApiKeys();
-        if (apiKeys.Count == 0)
+        CopilotActionProposalDto? authorized = null;
+        if (slash.ProposedAction is not null)
         {
-            logger.LogWarning("Gemini:ApiKey / Gemini:ApiKeys is not configured; returning SQL RAG fallback response.");
-            return BuildFallbackResponse(rag, policy, "Gemini API key is not configured.");
+            authorized = CopilotPolicyProvider.AuthorizeSalvagedProposal(slash.ProposedAction, turn);
         }
 
-        var instruction =
-            "You are Scopilot — SmarterHealth's role-based healthcare & operations analytics assistant. " +
-            "Answer strictly using the live SQL RAG Context, recent conversation history, and any attached document provided below. " +
-            "Never fabricate IDs, names, or numbers. " +
-            $"ROLE ACCESS BOUNDARY: {policy.SystemBoundaryRule} " +
-            "When useful (or when the user asks for charts, reports, PDF, PPT, slides, spreadsheets, or summaries), populate: " +
-            "`charts` (1-3 charts with type 'bar' | 'line' | 'pie', matching labels and numeric values), " +
-            "`table` (clean tabular rows as strings), " +
-            "`slides` (3-6 executive slide outlines for PowerPoint export), " +
-            "`reportTitle` (short descriptive title), and " +
-            "`suggestedFollowUps` (3 short next questions within the user's allowed role scope). " +
-            "For HRMS salaries (Admin only), always format in USD ($). " +
-            "Respond with a single raw JSON object only, no markdown code fences.";
-
-        var promptBuilder = new StringBuilder();
-        promptBuilder.AppendLine(instruction);
-        promptBuilder.AppendLine();
-        promptBuilder.AppendLine($"User Role: {policy.Role} ({policy.ScopeLabel})");
-        promptBuilder.AppendLine($"Allowed Data Scopes: {string.Join(", ", policy.AllowedScopes)}");
-        if (policy.RestrictedScopes.Count > 0)
+        string? memorySaved = null;
+        if (!string.IsNullOrWhiteSpace(slash.MemoryContent))
         {
-            promptBuilder.AppendLine($"Restricted Data Scopes (MUST NOT reveal or speculate): {string.Join(", ", policy.RestrictedScopes)}");
-        }
-        promptBuilder.AppendLine($"Active Section: {request.ActiveSection ?? "scopilot"}");
-        promptBuilder.AppendLine();
-        promptBuilder.AppendLine("=== LIVE SQL RAG CONTEXT ===");
-        promptBuilder.AppendLine(rag.ContextText);
-
-        if (priorMessages.Count > 0)
-        {
-            promptBuilder.AppendLine();
-            promptBuilder.AppendLine("=== RECENT CONVERSATION HISTORY ===");
-            foreach (var msg in priorMessages)
-            {
-                var label = msg.SenderRole == "assistant" ? "Scopilot" : "User";
-                var text = msg.Content.Length > 800 ? msg.Content[..800] + "…" : msg.Content;
-                promptBuilder.AppendLine($"{label}: {text}");
-            }
+            memorySaved = await ragService.SaveMemoryCandidateAsync(
+                turn.UserId,
+                turn.EffectiveRole,
+                slash.MemoryCategory,
+                slash.MemoryContent,
+                turn.Conversation.ConversationId,
+                ct);
         }
 
-        if (!string.IsNullOrWhiteSpace(request.AttachmentText))
-        {
-            promptBuilder.AppendLine();
-            promptBuilder.AppendLine($"=== ATTACHED FILE: {request.AttachmentName ?? "document.txt"} ===");
-            promptBuilder.AppendLine(request.AttachmentText);
-        }
-
-        promptBuilder.AppendLine();
-        promptBuilder.AppendLine("=== USER QUESTION ===");
-        promptBuilder.AppendLine(request.Prompt.Trim());
-
-        var parts = new List<object>();
-        if (!string.IsNullOrWhiteSpace(request.AttachmentBase64) && !string.IsNullOrWhiteSpace(request.AttachmentMimeType))
-        {
-            parts.Add(new
-            {
-                inline_data = new
-                {
-                    mime_type = request.AttachmentMimeType.Trim(),
-                    data = request.AttachmentBase64
-                }
-            });
-        }
-        parts.Add(new { text = promptBuilder.ToString() });
-
-        var payloadJson = JsonSerializer.Serialize(new
-        {
-            contents = new[] { new { role = "user", parts } },
-            generationConfig = new
-            {
-                responseMimeType = "application/json",
-                responseSchema = BuildResponseSchema()
-            }
-        });
-
-        var client = httpClientFactory.CreateClient("GeminiClient");
-        var startIndex = Math.Abs(Interlocked.Increment(ref _keyCursor));
-        foreach (var model in GetModelChain())
-        {
-            var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
-            for (var k = 0; k < apiKeys.Count; k++)
-            {
-                var apiKey = apiKeys[(startIndex + k) % apiKeys.Count];
-                using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
-                req.Headers.Add("x-goog-api-key", apiKey);
-                req.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
-                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                attemptCts.CancelAfter(PerAttemptTimeout);
-
-                try
-                {
-                    using var response = await client.SendAsync(req, attemptCts.Token);
-                    var body = await response.Content.ReadAsStringAsync(attemptCts.Token);
-
-                    if (!response.IsSuccessStatusCode)
-                    {
-                        var code = (int)response.StatusCode;
-                        logger.LogWarning("Copilot model {Model} (key #{KeyIndex}) returned HTTP {StatusCode}.", model, (startIndex + k) % apiKeys.Count, code);
-                        if (code is 401 or 403 or 408 or 429 or 500 or 502 or 503 or 504)
-                        {
-                            continue;
-                        }
-                        break;
-                    }
-
-                    var rawText = ExtractCandidateText(body);
-                    if (string.IsNullOrWhiteSpace(rawText))
-                    {
-                        break;
-                    }
-
-                    var parsed = JsonSerializer.Deserialize<GeminiEnvelope>(StripCodeFence(rawText), JsonOptions);
-                    if (parsed is null || string.IsNullOrWhiteSpace(parsed.Reply))
-                    {
-                        break;
-                    }
-
-                    return new CopilotResponse(
-                        Reply: parsed.Reply.Trim(),
-                        ReportTitle: string.IsNullOrWhiteSpace(parsed.ReportTitle) ? "Scopilot Report" : parsed.ReportTitle.Trim(),
-                        UsedGemini: true,
-                        Sources: rag.Sources,
-                        Charts: SanitizeCharts(parsed.Charts),
-                        Table: SanitizeTable(parsed.Table),
-                        Slides: parsed.Slides?.Where(s => !string.IsNullOrWhiteSpace(s.Title)).Take(8).ToList() ?? [],
-                        SuggestedFollowUps: parsed.SuggestedFollowUps?.Where(f => !string.IsNullOrWhiteSpace(f)).Take(3).ToList()
-                            ?? policy.StarterPrompts.Take(3).ToList());
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (OperationCanceledException)
-                {
-                    logger.LogWarning("Copilot model {Model} (key #{KeyIndex}) timed out.", model, (startIndex + k) % apiKeys.Count);
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "Copilot model {Model} (key #{KeyIndex}) failed during request or JSON parsing.", model, (startIndex + k) % apiKeys.Count);
-                }
-            }
-        }
-
-        return BuildFallbackResponse(rag, policy, "Gemini is temporarily unavailable.");
-    }
-
-    private static string? CheckRoleRestriction(string prompt, RolePolicy policy)
-    {
-        if (string.Equals(policy.Role, UserRoles.Admin, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var lower = prompt.ToLowerInvariant();
-        var asksHrms = ContainsAny(lower, ["payroll", "salary", "salaries", "hrms", "employee", "leave request", "staff attendance", "compensation", "gross pay", "payslip"]);
-        var asksAdminUsers = ContainsAny(lower, ["all users", "user accounts", "role access", "admin accounts", "staff accounts", "audit log"]);
-
-        if (asksHrms)
-        {
-            return $"Access restricted for the {policy.Role} role.\n\nHRMS, employee records, attendance, leave requests, and payroll data are restricted to Administrators only. Ask me about data within your allowed scope: {string.Join(", ", policy.AllowedScopes)}.";
-        }
-
-        if (asksAdminUsers)
-        {
-            return $"Access restricted for the {policy.Role} role.\n\nStaff account administration and system audit logs are restricted to Administrators only. Ask me about data within your allowed scope: {string.Join(", ", policy.AllowedScopes)}.";
-        }
-
-        if (string.Equals(policy.Role, UserRoles.Patient, StringComparison.OrdinalIgnoreCase))
-        {
-            var asksOtherPatients = ContainsAny(lower, ["all patients", "other patients", "patient directory", "patient list", "clinic kpi", "hospital total", "how many patients", "every patient", "all pre-auth"]);
-            if (asksOtherPatients)
-            {
-                return "Access restricted for the Patient role.\n\nFor privacy protection, you can only access your own health profile and your own pre-authorization requests.";
-            }
-        }
-
-        return null;
-    }
-
-    private static bool ContainsAny(string text, IReadOnlyList<string> terms) =>
-        terms.Any(t => text.Contains(t, StringComparison.OrdinalIgnoreCase));
-
-    private async Task<RagBundle> BuildRagBundleAsync(string prompt, string role, CancellationToken ct)
-    {
-        var sb = new StringBuilder();
-        var sources = new List<RagSourceDto>();
-        var charts = new List<CopilotChartDto>();
-        CopilotTableDto? defaultTable = null;
-        var slides = new List<CopilotSlideDto>();
-        var summaryParts = new List<string>();
-        var tokens = ExtractSearchTerms(prompt);
-
-        // PATIENT: strictly self-only data
-        if (string.Equals(role, UserRoles.Patient, StringComparison.OrdinalIgnoreCase))
-        {
-            var email = currentUser.Email?.Trim().ToLowerInvariant();
-            var patient = string.IsNullOrWhiteSpace(email)
-                ? null
-                : await readDb.Patients.FirstOrDefaultAsync(p => p.IsActive && p.Contact.Email == email, ct);
-
-            if (patient is null)
-            {
-                sb.AppendLine("No linked patient chart found for this account.");
-                return new RagBundle(sb.ToString(), sources, charts, null, slides,
-                    "No linked patient profile was found for your account yet.");
-            }
-
-            var preAuths = await readDb.PreAuthorizations
-                .Where(pa => pa.PatientId == patient.PatientId)
-                .OrderByDescending(pa => pa.CreatedAt)
-                .Take(25)
-                .ToListAsync(ct);
-
-            sources.Add(new RagSourceDto("patient", "Your Patient Profile", 1));
-            sources.Add(new RagSourceDto("preauth", "Your Pre-Authorizations", preAuths.Count));
-
-            sb.AppendLine($"Patient: {patient.FirstName} {patient.LastName} (MRN: {patient.MRN}), DOB: {patient.DateOfBirth:yyyy-MM-dd}, Gender: {patient.Gender}, Blood Group: {patient.BloodGroup ?? "N/A"}, Insurance: {patient.Insurance.PrimaryProvider ?? "N/A"}, Allergies: {patient.Allergies ?? "None reported"}");
-            foreach (var pa in preAuths)
-            {
-                sb.AppendLine($"- PreAuth {pa.ReferenceNumber}: {pa.ProcedureCode} ({pa.ProcedureDescription}) | Status: {pa.Status} | Urgency: {pa.UrgencyLevel} | Requested: {pa.RequestedServiceDate:yyyy-MM-dd}");
-            }
-
-            var grouped = preAuths.GroupBy(p => p.Status).OrderBy(g => g.Key).ToList();
-            if (grouped.Count > 0)
-            {
-                charts.Add(new CopilotChartDto(
-                    "Your Pre-Authorizations by Status",
-                    "pie",
-                    "Live from SQL Server",
-                    grouped.Select(g => g.Key).ToList(),
-                    grouped.Select(g => (double)g.Count()).ToList(),
-                    "requests"));
-            }
-
-            defaultTable = preAuths.Count > 0
-                ? new CopilotTableDto(
-                    "Your Pre-Authorization History",
-                    ["Reference", "Procedure", "Status", "Urgency", "Service Date"],
-                    preAuths.Select(pa => (IReadOnlyList<string>)[pa.ReferenceNumber, pa.ProcedureCode, pa.Status, pa.UrgencyLevel, pa.RequestedServiceDate.ToString("yyyy-MM-dd")]).ToList())
-                : null;
-
-            summaryParts.Add($"Found your chart ({patient.MRN}) and {preAuths.Count} pre-authorization request(s).");
-            slides.Add(new CopilotSlideDto(
-                "My Health Summary",
-                [$"Patient: {patient.FirstName} {patient.LastName} ({patient.MRN})", $"Pre-Authorizations on file: {preAuths.Count}", $"Insurance: {patient.Insurance.PrimaryProvider ?? "N/A"}"],
-                null));
-
-            return new RagBundle(sb.ToString(), sources, charts, defaultTable, slides, string.Join(" ", summaryParts));
-        }
-
-        // STAFF ROLES (FrontDesk, Doctor, Admin)
-        var isAdmin = string.Equals(role, UserRoles.Admin, StringComparison.OrdinalIgnoreCase);
-        var isDoctor = string.Equals(role, UserRoles.Doctor, StringComparison.OrdinalIgnoreCase);
-
-        var totalPatients = await readDb.Patients.CountAsync(p => p.IsActive, ct);
-        var genderCounts = await readDb.Patients
-            .Where(p => p.IsActive)
-            .GroupBy(p => p.Gender)
-            .Select(g => new { Gender = g.Key, Count = g.Count() })
-            .ToListAsync(ct);
-
-        var patientsQuery = readDb.Patients.Where(p => p.IsActive);
-        List<Patient> matchedPatients;
-        if (tokens.Count > 0)
-        {
-            matchedPatients = await patientsQuery
-                .Where(p => tokens.Any(t =>
-                    p.FirstName.Contains(t) ||
-                    p.LastName.Contains(t) ||
-                    p.MRN.Contains(t) ||
-                    (p.Insurance.PrimaryProvider != null && p.Insurance.PrimaryProvider.Contains(t)) ||
-                    ((isAdmin || isDoctor) && p.Allergies != null && p.Allergies.Contains(t))))
-                .OrderByDescending(p => p.CreatedAt)
-                .Take(15)
-                .ToListAsync(ct);
-
-            if (matchedPatients.Count == 0)
-            {
-                matchedPatients = await patientsQuery.OrderByDescending(p => p.CreatedAt).Take(12).ToListAsync(ct);
-            }
-        }
-        else
-        {
-            matchedPatients = await patientsQuery.OrderByDescending(p => p.CreatedAt).Take(12).ToListAsync(ct);
-        }
-
-        sources.Add(new RagSourceDto("patients", "Patients (Active)", totalPatients));
-        sb.AppendLine($"TOTAL ACTIVE PATIENTS: {totalPatients}");
-        sb.AppendLine("PATIENTS BY GENDER: " + string.Join(", ", genderCounts.Select(g => $"{g.Gender}: {g.Count}")));
-        sb.AppendLine("SAMPLE / MATCHING PATIENTS:");
-        foreach (var p in matchedPatients)
-        {
-            if (isAdmin || isDoctor)
-            {
-                sb.AppendLine($"- {p.MRN} | {p.FirstName} {p.LastName} | DOB {p.DateOfBirth:yyyy-MM-dd} | {p.Gender} | Blood: {p.BloodGroup ?? "N/A"} | Source: {p.RegistrationSource} | Insurance: {p.Insurance.PrimaryProvider ?? "N/A"} | Allergies: {p.Allergies ?? "None"}");
-            }
-            else
-            {
-                // FrontDesk: operational registration & insurance view without clinical allergy notes
-                sb.AppendLine($"- {p.MRN} | {p.FirstName} {p.LastName} | DOB {p.DateOfBirth:yyyy-MM-dd} | {p.Gender} | Source: {p.RegistrationSource} | Insurance: {p.Insurance.PrimaryProvider ?? "N/A"}");
-            }
-        }
-
-        if (genderCounts.Count > 0)
-        {
-            charts.Add(new CopilotChartDto(
-                "Patients by Gender",
-                "pie",
-                "Active SQL patient directory",
-                genderCounts.Select(g => g.Gender).ToList(),
-                genderCounts.Select(g => (double)g.Count).ToList(),
-                "patients"));
-        }
-
-        var preAuthStatusCounts = await readDb.PreAuthorizations
-            .GroupBy(pa => pa.Status)
-            .Select(g => new { Status = g.Key, Count = g.Count() })
-            .ToListAsync(ct);
-
-        var recentPreAuths = await readDb.PreAuthorizations
-            .Include(pa => pa.Patient)
-            .OrderByDescending(pa => pa.CreatedAt)
-            .Take(15)
-            .ToListAsync(ct);
-
-        var totalPreAuths = preAuthStatusCounts.Sum(x => x.Count);
-        sources.Add(new RagSourceDto("preauth", "Pre-Authorizations", totalPreAuths));
-        sb.AppendLine();
-        sb.AppendLine($"TOTAL PRE-AUTHORIZATIONS: {totalPreAuths}");
-        sb.AppendLine("STATUS BREAKDOWN: " + string.Join(", ", preAuthStatusCounts.Select(x => $"{x.Status}: {x.Count}")));
-        foreach (var pa in recentPreAuths)
-        {
-            if (isAdmin || isDoctor)
-            {
-                sb.AppendLine($"- {pa.ReferenceNumber} | {pa.Patient.FirstName} {pa.Patient.LastName} ({pa.Patient.MRN}) | {pa.ProcedureCode} ({pa.ProcedureDescription}) | Dx: {pa.DiagnosisCode} | Urgency: {pa.UrgencyLevel} | Status: {pa.Status} | EstCost: {pa.EstimatedCost?.ToString("0.00") ?? "N/A"}");
-            }
-            else
-            {
-                // FrontDesk: queue tracking view without detailed diagnosis/cost
-                sb.AppendLine($"- {pa.ReferenceNumber} | {pa.Patient.FirstName} {pa.Patient.LastName} ({pa.Patient.MRN}) | {pa.ProcedureCode} | Urgency: {pa.UrgencyLevel} | Status: {pa.Status} | ServiceDate: {pa.RequestedServiceDate:yyyy-MM-dd}");
-            }
-        }
-
-        if (preAuthStatusCounts.Count > 0)
-        {
-            charts.Add(new CopilotChartDto(
-                "Pre-Authorizations by Status",
-                "bar",
-                "Live queue breakdown",
-                preAuthStatusCounts.Select(x => x.Status).ToList(),
-                preAuthStatusCounts.Select(x => (double)x.Count).ToList(),
-                "requests"));
-        }
-
-        defaultTable = recentPreAuths.Count > 0
-            ? new CopilotTableDto(
-                "Recent Pre-Authorizations",
-                ["Reference", "Patient", "Procedure", "Urgency", "Status"],
-                recentPreAuths.Take(10).Select(pa => (IReadOnlyList<string>)[pa.ReferenceNumber, $"{pa.Patient.FirstName} {pa.Patient.LastName}", pa.ProcedureCode, pa.UrgencyLevel, pa.Status]).ToList())
-            : null;
-
-        summaryParts.Add($"{totalPatients} active patient(s) and {totalPreAuths} pre-authorization(s).");
-
-        // ADMIN-ONLY: HRMS via Dapper (IHrmsRepository) + Staff User Counts
-        if (isAdmin)
-        {
-            var employees = await hrmsEmployees.GetActiveEmployeesAsync(ct);
-            var leaves = await hrmsLeaves.GetLeavesAsync(top: 20, ct: ct);
-            var payrollRuns = await hrmsPayroll.GetRecentPayrollRunsAsync(top: 6, ct: ct);
-            var staffUserCount = await readDb.Users.CountAsync(u => u.IsActive, ct);
-
-            sources.Add(new RagSourceDto("users", "System Users", staffUserCount));
-            sources.Add(new RagSourceDto("hrms", "HRMS Employees (Dapper)", employees.Count));
-            if (leaves.Count > 0)
-            {
-                sources.Add(new RagSourceDto("leaves", "HRMS Leave Requests (Dapper)", leaves.Count));
-            }
-
-            var deptTotals = employees
-                .GroupBy(e => e.DepartmentName)
-                .Select(g => new { Dept = g.Key, Count = g.Count(), GrossUsd = g.Sum(x => x.MonthlyGross) })
-                .OrderByDescending(x => x.GrossUsd)
-                .ToList();
-
-            var totalMonthlyPayroll = employees.Sum(e => e.MonthlyGross);
-            sb.AppendLine();
-            sb.AppendLine($"ACTIVE SYSTEM USERS: {staffUserCount}");
-            sb.AppendLine($"HRMS ACTIVE STAFF: {employees.Count}, TOTAL MONTHLY GROSS: ${totalMonthlyPayroll:N0}");
-            sb.AppendLine("DEPARTMENT PAYROLL (USD):");
-            foreach (var d in deptTotals)
-            {
-                sb.AppendLine($"- {d.Dept}: {d.Count} staff | ${d.GrossUsd:N0}/mo");
-            }
-            foreach (var e in employees.Take(25))
-            {
-                sb.AppendLine($"- {e.EmployeeCode} | {e.FullName} | {e.DepartmentName} | {e.RoleTitle} | {e.ShiftType} | ${e.MonthlyGross:N0}");
-            }
-            if (leaves.Count > 0)
-            {
-                sb.AppendLine("RECENT LEAVE REQUESTS:");
-                foreach (var l in leaves.Take(10))
-                {
-                    sb.AppendLine($"- #{l.LeaveRequestId} {l.EmployeeName} ({l.LeaveType}) {l.FromDate:yyyy-MM-dd} to {l.ToDate:yyyy-MM-dd} | {l.Status}");
-                }
-            }
-            if (payrollRuns.Count > 0)
-            {
-                sb.AppendLine("PAYROLL RUNS: " + string.Join(", ", payrollRuns.Select(p => $"{p.PayMonth}: {p.Status}")));
-            }
-
-            if (deptTotals.Count > 0)
-            {
-                charts.Add(new CopilotChartDto(
-                    "Monthly Payroll by Department ($)",
-                    "bar",
-                    "Active HRMS staff gross salary",
-                    deptTotals.Select(d => d.Dept).ToList(),
-                    deptTotals.Select(d => (double)d.GrossUsd).ToList(),
-                    "USD"));
-            }
-
-            if (employees.Count > 0 && (
-                prompt.Contains("hr", StringComparison.OrdinalIgnoreCase) ||
-                prompt.Contains("payroll", StringComparison.OrdinalIgnoreCase) ||
-                prompt.Contains("salary", StringComparison.OrdinalIgnoreCase) ||
-                prompt.Contains("staff", StringComparison.OrdinalIgnoreCase) ||
-                prompt.Contains("employee", StringComparison.OrdinalIgnoreCase)))
-            {
-                defaultTable = new CopilotTableDto(
-                    "HRMS Department Payroll Summary",
-                    ["Department", "Headcount", "Monthly Gross (USD)"],
-                    deptTotals.Select(d => (IReadOnlyList<string>)[d.Dept, d.Count.ToString(), $"${d.GrossUsd:N0}"]).ToList());
-            }
-
-            summaryParts.Add($"HRMS has {employees.Count} active staff (${totalMonthlyPayroll:N0}/mo gross) and {leaves.Count(l => l.Status == "Pending")} pending leave request(s).");
-        }
-
-        slides.Add(new CopilotSlideDto(
-            "Executive Snapshot",
-            summaryParts,
-            $"Scoped to {role} role permissions."));
-
-        if (preAuthStatusCounts.Count > 0)
-        {
-            slides.Add(new CopilotSlideDto(
-                "Pre-Authorization Queue",
-                preAuthStatusCounts.Select(x => $"{x.Status}: {x.Count} request(s)").ToList(),
-                null));
-        }
-
-        return new RagBundle(sb.ToString(), sources, charts.Take(3).ToList(), defaultTable, slides, string.Join(" ", summaryParts));
-    }
-
-    private static CopilotResponse BuildFallbackResponse(RagBundle rag, RolePolicy policy, string reason) =>
-        new(
-            Reply: $"{rag.DefaultSummary}\n\nNote: {reason}",
-            ReportTitle: "Scopilot Summary",
+        return new CopilotResponse(
+            Reply: slash.Reply,
+            ReportTitle: slash.ReportTitle,
             UsedGemini: false,
-            Sources: rag.Sources,
-            Charts: rag.DefaultCharts,
-            Table: rag.DefaultTable,
-            Slides: rag.DefaultSlides,
-            SuggestedFollowUps: policy.StarterPrompts.Take(3).ToList());
-
-    private static IReadOnlyList<string> GetSwitchableRoles(string actualRole) =>
-        actualRole switch
-        {
-            UserRoles.Admin => [UserRoles.Admin, UserRoles.Doctor, UserRoles.FrontDesk, UserRoles.Patient],
-            UserRoles.Doctor => [UserRoles.Doctor, UserRoles.FrontDesk],
-            _ => [actualRole]
-        };
-
-    private static string? ResolveEffectiveRole(string actualRole, string? requestedScope)
-    {
-        if (string.IsNullOrWhiteSpace(requestedScope))
-        {
-            return actualRole;
-        }
-
-        var trimmed = requestedScope.Trim();
-        var allowed = GetSwitchableRoles(actualRole);
-        return allowed.FirstOrDefault(r => string.Equals(r, trimmed, StringComparison.OrdinalIgnoreCase));
+            Sources: [],
+            Charts: [],
+            Table: null,
+            Slides: [],
+            SuggestedFollowUps: [],
+            ConversationId: turn.Conversation.ConversationId,
+            ConversationTitle: turn.Conversation.Title,
+            RoleScope: turn.Policy.ScopeLabel,
+            ProposedAction: authorized,
+            MemorySaved: memorySaved,
+            ProposedActions: authorized is not null ? [authorized] : null);
     }
 
-    private static RolePolicy GetRolePolicy(string role) =>
-        role switch
-        {
-            UserRoles.Admin => new RolePolicy(
-                Role: UserRoles.Admin,
-                ScopeLabel: "Full Organization Access",
-                AllowedScopes: ["Patients", "Pre-Authorizations", "HRMS & Payroll", "Attendance & Leave", "Staff Directory"],
-                RestrictedScopes: [],
-                SystemBoundaryRule: "Admin has full read access to Patients, Pre-Authorizations, System Users, and HRMS/Payroll data.",
-                StarterPrompts:
-                [
-                    "Create an executive report covering patients, pre-auths, and HRMS payroll",
-                    "Show monthly payroll by department in USD ($) with a chart and table",
-                    "Summarize active staff, pending leave requests, and payroll run statuses",
-                    "Build a 5-slide leadership presentation (PPTX) from live SQL data"
-                ]),
-            UserRoles.Doctor => new RolePolicy(
-                Role: UserRoles.Doctor,
-                ScopeLabel: "Clinical Access",
-                AllowedScopes: ["Patient Clinical Summaries", "Allergies & Blood Groups", "Pre-Authorizations & Diagnoses"],
-                RestrictedScopes: ["HRMS & Payroll", "Employee Salaries", "Leave Requests", "Admin User Management"],
-                SystemBoundaryRule: "Doctor can ONLY access patient clinical demographics, allergies, blood groups, and pre-authorizations. NEVER discuss, estimate, or reveal HRMS, payroll, salaries, leave requests, or user account administration.",
-                StarterPrompts:
-                [
-                    "Summarize all pending and urgent pre-authorizations with a chart",
-                    "Prepare a clinical briefing deck (PPTX) of active patients and pre-auths",
-                    "Show patients with documented allergies in a summary table",
-                    "Export the pre-authorization queue table for Excel"
-                ]),
-            UserRoles.Patient => new RolePolicy(
-                Role: UserRoles.Patient,
-                ScopeLabel: "Personal Health Access",
-                AllowedScopes: ["Your Own Patient Profile", "Your Own Pre-Authorizations"],
-                RestrictedScopes: ["Other Patients", "Hospital-Wide Analytics", "HRMS & Payroll", "Admin Data"],
-                SystemBoundaryRule: "Patient can ONLY access their own personal profile and their own pre-authorization requests. NEVER disclose clinic-wide statistics, other patients' records, or staff/HRMS information.",
-                StarterPrompts:
-                [
-                    "Summarize my health profile and pre-authorization statuses",
-                    "Create a PDF summary I can download for my records",
-                    "Show a chart of my pre-authorization request statuses",
-                    "List any pending approvals on my account"
-                ]),
-            _ => new RolePolicy(
-                Role: UserRoles.FrontDesk,
-                ScopeLabel: "Front Desk Operations",
-                AllowedScopes: ["Patient Directory & Registration", "Insurance Providers", "Pre-Authorization Queue Statuses"],
-                RestrictedScopes: ["HRMS & Payroll", "Employee Salaries", "Leave Requests", "Clinical Notes & Admin Audit Logs"],
-                SystemBoundaryRule: "FrontDesk can ONLY access patient registration/demographics, insurance provider names, and operational pre-authorization statuses/dates. NEVER reveal HRMS, payroll, salaries, leave requests, clinical diagnosis notes, or admin user accounts.",
-                StarterPrompts:
-                [
-                    "Summarize our clinic KPIs with a chart and executive PPTX deck",
-                    "Show pre-authorization status breakdown and exportable table",
-                    "Summarize patient registration sources (AI vs Manual) with a chart",
-                    "Draft a front-desk shift handoff report ready for PDF download"
-                ])
-        };
-
-    private static string DeriveConversationTitle(string prompt)
-    {
-        var singleLine = prompt.ReplaceLineEndings(" ").Trim();
-        return singleLine.Length > 64 ? singleLine[..61] + "…" : singleLine;
-    }
-
-    private static List<CopilotChartDto> SanitizeCharts(List<CopilotChartDto>? charts)
-    {
-        if (charts is null) return [];
-        var valid = new List<CopilotChartDto>();
-        foreach (var c in charts.Take(3))
-        {
-            if (string.IsNullOrWhiteSpace(c.Title) || c.Labels is null || c.Values is null) continue;
-            var count = Math.Min(c.Labels.Count, c.Values.Count);
-            if (count == 0) continue;
-            var type = c.Type?.ToLowerInvariant() is "line" or "pie" ? c.Type.ToLowerInvariant() : "bar";
-            valid.Add(new CopilotChartDto(
-                c.Title.Trim(),
-                type,
-                c.Subtitle,
-                c.Labels.Take(count).ToList(),
-                c.Values.Take(count).ToList(),
-                c.Unit));
-        }
-        return valid;
-    }
-
-    private static CopilotTableDto? SanitizeTable(CopilotTableDto? table)
-    {
-        if (table is null || table.Columns is null || table.Columns.Count == 0 || table.Rows is null || table.Rows.Count == 0)
-        {
-            return null;
-        }
-        return new CopilotTableDto(
-            string.IsNullOrWhiteSpace(table.Title) ? "Data Table" : table.Title.Trim(),
-            table.Columns.Take(12).ToList(),
-            table.Rows.Take(50).Select(r => (IReadOnlyList<string>)r.Take(12).ToList()).ToList());
-    }
-
-    private static List<string> ExtractSearchTerms(string prompt) =>
-        prompt
-            .Split([' ', ',', '.', '?', '!', ':', ';', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries)
-            .Where(w => w.Length >= 3)
-            .Select(w => w.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(6)
-            .ToList();
-
-    private IReadOnlyList<string> GetApiKeys()
-    {
-        var keys = new List<string>();
-        var configuredList = configuration.GetSection("Gemini:ApiKeys").Get<string[]>();
-        if (configuredList is { Length: > 0 })
-        {
-            foreach (var key in configuredList)
-            {
-                if (!string.IsNullOrWhiteSpace(key) && !keys.Contains(key.Trim(), StringComparer.Ordinal))
-                {
-                    keys.Add(key.Trim());
-                }
-            }
-        }
-
-        var single = configuration["Gemini:ApiKey"] ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-        if (!string.IsNullOrWhiteSpace(single) && !keys.Contains(single.Trim(), StringComparer.Ordinal))
-        {
-            keys.Add(single.Trim());
-        }
-
-        return keys;
-    }
-
-    private IReadOnlyList<string> GetModelChain()
-    {
-        var chain = new List<string>();
-        var primary = configuration["Gemini:Model"];
-        if (!string.IsNullOrWhiteSpace(primary))
-        {
-            chain.Add(primary.Trim());
-        }
-
-        var configuredFallbacks = configuration.GetSection("Gemini:FallbackModels").Get<string[]>();
-        var fallbacks = configuredFallbacks is { Length: > 0 } ? configuredFallbacks : DefaultFallbackModels;
-        foreach (var model in fallbacks)
-        {
-            if (!string.IsNullOrWhiteSpace(model) && !chain.Contains(model.Trim(), StringComparer.OrdinalIgnoreCase))
-            {
-                chain.Add(model.Trim());
-            }
-        }
-
-        return chain;
-    }
-
-    private static object BuildResponseSchema() =>
-        new
-        {
-            type = "OBJECT",
-            properties = new
-            {
-                reply = new { type = "STRING" },
-                reportTitle = new { type = "STRING" },
-                charts = new
-                {
-                    type = "ARRAY",
-                    items = new
-                    {
-                        type = "OBJECT",
-                        properties = new
-                        {
-                            title = new { type = "STRING" },
-                            type = new { type = "STRING", @enum = new[] { "bar", "line", "pie" } },
-                            subtitle = new { type = "STRING", nullable = true },
-                            labels = new { type = "ARRAY", items = new { type = "STRING" } },
-                            values = new { type = "ARRAY", items = new { type = "NUMBER" } },
-                            unit = new { type = "STRING", nullable = true }
-                        },
-                        required = new[] { "title", "type", "labels", "values" }
-                    }
-                },
-                table = new
-                {
-                    type = "OBJECT",
-                    nullable = true,
-                    properties = new
-                    {
-                        title = new { type = "STRING" },
-                        columns = new { type = "ARRAY", items = new { type = "STRING" } },
-                        rows = new { type = "ARRAY", items = new { type = "ARRAY", items = new { type = "STRING" } } }
-                    },
-                    required = new[] { "title", "columns", "rows" }
-                },
-                slides = new
-                {
-                    type = "ARRAY",
-                    items = new
-                    {
-                        type = "OBJECT",
-                        properties = new
-                        {
-                            title = new { type = "STRING" },
-                            bullets = new { type = "ARRAY", items = new { type = "STRING" } },
-                            note = new { type = "STRING", nullable = true }
-                        },
-                        required = new[] { "title", "bullets" }
-                    }
-                },
-                suggestedFollowUps = new { type = "ARRAY", items = new { type = "STRING" } }
-            },
-            required = new[] { "reply", "reportTitle", "charts", "slides", "suggestedFollowUps" }
-        };
-
-    private static string ExtractCandidateText(string body)
-    {
-        using var doc = JsonDocument.Parse(body);
-        if (!doc.RootElement.TryGetProperty("candidates", out var candidates) || candidates.GetArrayLength() == 0)
-        {
-            return string.Empty;
-        }
-        var candidate = candidates[0];
-        if (!candidate.TryGetProperty("content", out var content) ||
-            !content.TryGetProperty("parts", out var parts))
-        {
-            return string.Empty;
-        }
-        var sb = new StringBuilder();
-        foreach (var part in parts.EnumerateArray())
-        {
-            if (part.TryGetProperty("text", out var text))
-            {
-                sb.Append(text.GetString());
-            }
-        }
-        return sb.ToString();
-    }
-
-    private static string StripCodeFence(string text)
-    {
-        const char fence = '`';
-        var trimmed = text.Trim();
-        if (trimmed.Length == 0 || trimmed[0] != fence) return trimmed;
-        var firstNewLine = trimmed.IndexOf('\n');
-        if (firstNewLine == -1) return trimmed;
-        var body = trimmed[(firstNewLine + 1)..];
-        var closing = body.LastIndexOf(fence);
-        return (closing >= 0 ? body[..closing] : body).Trim();
-    }
+    private static DateTime AsUtc(DateTime value) =>
+        value.Kind == DateTimeKind.Utc ? value : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 }

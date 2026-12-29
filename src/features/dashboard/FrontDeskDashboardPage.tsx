@@ -4,6 +4,7 @@ import { apiClient, isAbortError } from '../../shared/api/apiClient';
 import type { AppSection, FrontDeskDashboardData } from '../../shared/types/healthcare';
 import { AlertBanner, PageHeader } from '../../shared/ui/Primitives';
 import { formatTodayHeading } from '../../shared/utils/formatters';
+import { useDataChanged } from '../../shared/utils/dataEvents';
 import { KpiLedgerBand } from './KpiLedgerBand';
 import { RecentActivityLedgers } from './RecentActivityLedgers';
 import { RegistrationVolumeChart } from './RegistrationVolumeChart';
@@ -48,6 +49,10 @@ export function FrontDeskDashboardPage({
     return () => abortRef.current?.abort();
   }, [loadDashboard]);
 
+  useDataChanged(['dashboard', 'patients', 'preauths'], () => {
+    void loadDashboard();
+  });
+
   return (
     <div className="space-y-8">
       <PageHeader
@@ -55,24 +60,15 @@ export function FrontDeskDashboardPage({
         title="Front Desk Dashboard"
         subtitle="Patient registration statistics, AI registration volume, and pre-authorization status."
         actions={
-          <>
-            <button
-              type="button"
-              onClick={onOpenAiStudio}
-              className="px-4 py-2 text-xs font-medium text-[var(--accent)] bg-[var(--accent-tint)] hover:bg-[var(--accent-tint-hover)] border border-[var(--accent-border)] rounded-sm transition-colors whitespace-nowrap"
-            >
-              AI Registration
-            </button>
-            <button
-              type="button"
-              onClick={() => void loadDashboard()}
-              aria-label="Refresh statistics"
-              title="Refresh statistics"
-              className="p-2 text-[var(--ink-secondary)] hover:text-[var(--ink)] bg-[var(--surface)] border border-[var(--rule)] hover:border-[var(--rule-strong)] rounded-sm transition-colors"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={() => void loadDashboard()}
+            aria-label="Refresh statistics"
+            title="Refresh statistics"
+            className="p-2 text-[var(--ink-secondary)] hover:text-[var(--ink)] bg-[var(--surface)] border border-[var(--rule)] hover:border-[var(--rule-strong)] rounded-sm transition-colors"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
         }
       />
 

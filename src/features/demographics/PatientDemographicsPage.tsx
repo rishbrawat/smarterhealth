@@ -18,6 +18,7 @@ import {
   SegmentedControl,
   SortableHeader,
 } from '../../shared/ui/Primitives';
+import { useDataChanged } from '../../shared/utils/dataEvents';
 import { downloadCsv, fetchAllPages, type CsvColumn } from '../../shared/utils/csvExport';
 import { formatEditorialDate } from '../../shared/utils/formatters';
 import { PatientDossierDrawer } from './PatientDossierDrawer';
@@ -124,6 +125,10 @@ export function PatientDemographicsPage({
       controller.abort();
     };
   }, [loadPatients]);
+
+  useDataChanged(['patients'], () => {
+    void loadPatients();
+  });
 
   function handleSort(field: PatientSortField) {
     setPage(1);

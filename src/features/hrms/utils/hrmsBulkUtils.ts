@@ -19,6 +19,76 @@ export interface BulkEmployeeDraft {
 
 export type BulkExportFormat = 'csv' | 'json' | 'tsv' | 'text';
 
+export const BULK_LIMITS = {
+  minName: 2,
+  maxName: 150,
+  maxDept: 80,
+  maxRole: 80,
+  maxGross: 10_000_000,
+} as const;
+
+export function getBulkDraftIssue(
+  draft: Pick<BulkEmployeeDraft, 'name' | 'dept' | 'role' | 'gross'>,
+  existingIssue?: string
+): string | undefined {
+  const name = (draft.name ?? '').trim();
+  const dept = (draft.dept ?? '').trim();
+  const role = (draft.role ?? '').trim();
+  const gross = draft.gross;
+
+  if (!name) return existingIssue || 'Missing name';
+  if (name.length < BULK_LIMITS.minName) {
+    return `Name must be at least ${BULK_LIMITS.minName} characters`;
+  }
+  if (name.length > BULK_LIMITS.maxName) {
+    return `Name must be at most ${BULK_LIMITS.maxName} characters`;
+  }
+  if (dept.length > BULK_LIMITS.maxDept) {
+    return `Dept must be at most ${BULK_LIMITS.maxDept} characters`;
+  }
+  if (role.length > BULK_LIMITS.maxRole) {
+    return `Role must be at most ${BULK_LIMITS.maxRole} characters`;
+  }
+  if (!Number.isFinite(gross) || gross <= 0) {
+    return existingIssue || 'Missing/invalid gross salary';
+  }
+  if (gross > BULK_LIMITS.maxGross) {
+    return `Gross must be <= ${BULK_LIMITS.maxGross.toLocaleString()}`;
+  }
+  return existingIssue;
+}
+
+export function validateBulkDrafts(drafts: BulkEmployeeDraft[]): BulkEmployeeDraft[] {
+  const seen = new Set<string>();
+  return drafts.map((draft) => {
+    const name = draft.name.trim();
+    const dept = draft.dept.trim();
+    const role = draft.role.trim() || 'Staff';
+    const gross = Number.isFinite(draft.gross) ? draft.gross : 0;
+    const baseIssue =
+      draft.issue === 'Duplicate employee name in batch' ? undefined : draft.issue;
+
+    let issue = getBulkDraftIssue({ name, dept, role, gross }, baseIssue);
+    const key = name.toLowerCase();
+    if (!issue && key) {
+      if (seen.has(key)) {
+        issue = 'Duplicate employee name in batch';
+      } else {
+        seen.add(key);
+      }
+    }
+
+    return {
+      ...draft,
+      name,
+      dept,
+      role,
+      gross,
+      issue,
+    };
+  });
+}
+
 const KNOWN_DEPTS = HRMS_DEPARTMENTS;
 
 function normalizeDept(raw?: string): string {
@@ -169,19 +239,26 @@ export function parseBulkStaffInput(rawInput: string): BulkEmployeeDraft[] {
     try {
       const parsed = JSON.parse(trimmed);
       const list = Array.isArray(parsed) ? parsed : [parsed];
-      return list.map((item, idx) => {
-        const name = String(item.name ?? item.fullName ?? '').trim();
-        const gross = parseGross(item.gross ?? item.salary ?? item.monthlyGross);
-        return {
-          name,
-          dept: normalizeDept(item.dept ?? item.department),
-          role: String(item.role ?? item.roleTitle ?? 'Staff').trim() || 'Staff',
-          shift: normalizeShift(item.shift ?? item.shiftType),
-          gross,
-          sourceLine: idx + 1,
-          issue: !name ? 'Missing name' : gross <= 0 ? 'Gross must be > 0' : undefined,
-        };
-      });
+      return validateBulkDrafts(
+        list.map((item, idx) => {
+          const obj = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+          const name = String(obj.name ?? obj.fullName ?? '').trim();
+          const gross = parseGross(
+            (obj.gross ?? obj.salary ?? obj.monthlyGross) as string | number | undefined
+          );
+          return {
+            name,
+            dept: normalizeDept(obj.dept ?? obj.department ? String(obj.dept ?? obj.department) : undefined),
+            role: String(obj.role ?? obj.roleTitle ?? 'Staff').trim() || 'Staff',
+            shift: normalizeShift(
+              obj.shift ?? obj.shiftType ? String(obj.shift ?? obj.shiftType) : undefined
+            ),
+            gross,
+            sourceLine: idx + 1,
+            issue: !name ? 'Missing name' : gross <= 0 ? 'Gross must be > 0' : undefined,
+          };
+        })
+      );
     } catch {
       // Fall through to text/CSV parsing
     }
@@ -216,84 +293,92 @@ export function parseBulkStaffInput(rawInput: string): BulkEmployeeDraft[] {
     const idxShift = hasHeader ? firstCols.findIndex((c) => /shift/.test(c)) : -1;
     const idxGross = hasHeader ? firstCols.findIndex((c) => /gross|salary|pay|ctc/.test(c)) : -1;
 
-    return dataLines.map((line, i) => {
-      const cols = splitCsvLine(line, delimiter);
-      let name = '';
-      let dept = 'Admin';
-      let role = 'Staff';
-      let shift: ShiftType = 'Day';
-      let gross = 0;
+    return validateBulkDrafts(
+      dataLines.map((line, i) => {
+        const cols = splitCsvLine(line, delimiter);
+        let name = '';
+        let dept = 'Admin';
+        let role = 'Staff';
+        let shift: ShiftType = 'Day';
+        let gross = 0;
 
-      if (hasHeader) {
-        name = cols[idxName] ?? '';
-        dept = normalizeDept(idxDept > -1 ? cols[idxDept] : undefined);
-        role = (idxRole > -1 ? cols[idxRole] : '') || 'Staff';
-        shift = normalizeShift(idxShift > -1 ? cols[idxShift] : undefined);
-        gross = parseGross(idxGross > -1 ? cols[idxGross] : 0);
-      } else {
-        // Support both [Name, Dept, Role, Shift, Gross] and [EmpID, Name, Dept, Role, Shift, Gross]
-        const offset = /^E\d+$/i.test(cols[0] ?? '') ? 1 : 0;
-        name = cols[offset] ?? '';
-        dept = normalizeDept(cols[offset + 1]);
-        role = cols[offset + 2] || 'Staff';
-        const maybeShiftOrGross = cols[offset + 3] ?? '';
-        if (/day|night/i.test(maybeShiftOrGross)) {
-          shift = normalizeShift(maybeShiftOrGross);
-          gross = parseGross(cols[offset + 4]);
+        if (hasHeader) {
+          name = cols[idxName] ?? '';
+          dept = normalizeDept(idxDept > -1 ? cols[idxDept] : undefined);
+          role = (idxRole > -1 ? cols[idxRole] : '') || 'Staff';
+          shift = normalizeShift(idxShift > -1 ? cols[idxShift] : undefined);
+          gross = parseGross(idxGross > -1 ? cols[idxGross] : 0);
         } else {
-          gross = parseGross(maybeShiftOrGross || cols[offset + 4]);
+          // Support both [Name, Dept, Role, Shift, Gross] and [EmpID, Name, Dept, Role, Shift, Gross]
+          const offset = /^E\d+$/i.test(cols[0] ?? '') ? 1 : 0;
+          name = cols[offset] ?? '';
+          dept = normalizeDept(cols[offset + 1]);
+          role = cols[offset + 2] || 'Staff';
+          const maybeShiftOrGross = cols[offset + 3] ?? '';
+          if (/day|night/i.test(maybeShiftOrGross)) {
+            shift = normalizeShift(maybeShiftOrGross);
+            gross = parseGross(cols[offset + 4]);
+          } else {
+            gross = parseGross(maybeShiftOrGross || cols[offset + 4]);
+          }
         }
-      }
 
-      return {
-        name: name.trim(),
-        dept,
-        role: role.trim() || 'Staff',
-        shift,
-        gross,
-        sourceLine: i + (hasHeader ? 2 : 1),
-        issue: !name.trim() ? 'Missing name' : gross <= 0 ? 'Missing/invalid gross salary' : undefined,
-      };
-    });
+        return {
+          name: name.trim(),
+          dept,
+          role: role.trim() || 'Staff',
+          shift,
+          gross,
+          sourceLine: i + (hasHeader ? 2 : 1),
+          issue: !name.trim()
+            ? 'Missing name'
+            : gross <= 0
+            ? 'Missing/invalid gross salary'
+            : undefined,
+        };
+      })
+    );
   }
 
   // Fallback: freeform / dash-separated natural text lines
-  return lines.map((line, idx) => {
-    if (line.includes(' - ')) {
-      const parts = line.split(' - ').map((p) => p.trim());
-      const grossMatch = line.match(/(?:₹|rs\.?\s*)?(\d[\d,]*k?)/i);
-      const gross = parseGross(parts.find((p) => /^\d|₹|rs/i.test(p)) ?? grossMatch?.[1] ?? 0);
+  return validateBulkDrafts(
+    lines.map((line, idx) => {
+      if (line.includes(' - ')) {
+        const parts = line.split(' - ').map((p) => p.trim());
+        const grossMatch = line.match(/(?:₹|rs\.?\s*)?(\d[\d,]*k?)/i);
+        const gross = parseGross(parts.find((p) => /^\d|₹|rs/i.test(p)) ?? grossMatch?.[1] ?? 0);
+        return {
+          name: parts[0] ?? '',
+          dept: normalizeDept(parts[1]),
+          role: parts[2] || 'Staff',
+          shift: normalizeShift(line),
+          gross,
+          sourceLine: idx + 1,
+          issue: !parts[0] ? 'Missing name' : gross <= 0 ? 'Missing salary' : undefined,
+        };
+      }
+
+      // Natural language line e.g. "Add Dr. Meera Iyer to Medical as Surgeon on Night shift salary 180000"
+      const salaryMatch = line.match(/(?:₹|rs\.?|salary|gross|pay)\s*[:=]?\s*([\d,]+k?)/i);
+      const gross = parseGross(salaryMatch?.[1] ?? 0);
+      const deptMatch = KNOWN_DEPTS.find((d) =>
+        new RegExp(`\\b${d}\\b`, 'i').test(line)
+      );
+      const roleMatch = line.match(/\bas\s+([a-z\s]+?)(?:\s+(?:on|in|for|salary|gross|₹|rs)|$)/i);
+      const cleanName = line
+        .replace(/^(?:add|hire|onboard)\s+/i, '')
+        .replace(/\s+(?:to|in|at|as|on|salary|gross|pay|₹|rs\.?).*$/i, '')
+        .trim();
+
       return {
-        name: parts[0] ?? '',
-        dept: normalizeDept(parts[1]),
-        role: parts[2] || 'Staff',
+        name: cleanName,
+        dept: normalizeDept(deptMatch),
+        role: roleMatch?.[1]?.trim() || 'Staff',
         shift: normalizeShift(line),
         gross,
         sourceLine: idx + 1,
-        issue: !parts[0] ? 'Missing name' : gross <= 0 ? 'Missing salary' : undefined,
+        issue: !cleanName ? 'Could not detect name' : gross <= 0 ? 'Missing salary' : undefined,
       };
-    }
-
-    // Natural language line e.g. "Add Dr. Meera Iyer to Medical as Surgeon on Night shift salary 180000"
-    const salaryMatch = line.match(/(?:₹|rs\.?|salary|gross|pay)\s*[:=]?\s*([\d,]+k?)/i);
-    const gross = parseGross(salaryMatch?.[1] ?? 0);
-    const deptMatch = KNOWN_DEPTS.find((d) =>
-      new RegExp(`\\b${d}\\b`, 'i').test(line)
-    );
-    const roleMatch = line.match(/\bas\s+([a-z\s]+?)(?:\s+(?:on|in|for|salary|gross|₹|rs)|$)/i);
-    const cleanName = line
-      .replace(/^(?:add|hire|onboard)\s+/i, '')
-      .replace(/\s+(?:to|in|at|as|on|salary|gross|pay|₹|rs\.?).*$/i, '')
-      .trim();
-
-    return {
-      name: cleanName,
-      dept: normalizeDept(deptMatch),
-      role: roleMatch?.[1]?.trim() || 'Staff',
-      shift: normalizeShift(line),
-      gross: gross || 6500,
-      sourceLine: idx + 1,
-      issue: !cleanName ? 'Could not detect name' : undefined,
-    };
-  });
+    })
+  );
 }

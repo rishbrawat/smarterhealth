@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -13,7 +14,7 @@ namespace SmarterHealth.Api.Controllers;
 /// </summary>
 [Route("api/hrms/ai")]
 [Authorize(Roles = UserRoles.Admin)]
-public sealed class HrmsAiController(
+public sealed partial class HrmsAiController(
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration,
     ILogger<HrmsAiController> logger) : ApiControllerBase
@@ -21,6 +22,10 @@ public sealed class HrmsAiController(
     private const int MaxPromptLength = 4000;
     private const int MaxContextSummaryLength = 20000;
     private const int MaxRawTextLength = 20000;
+    private const int MaxNameLength = 150;
+    private const int MaxDeptLength = 80;
+    private const int MaxRoleLength = 80;
+    private const decimal MaxGrossSalary = 10_000_000m;
     private static readonly TimeSpan PerAttemptTimeout = TimeSpan.FromSeconds(12);
 
     /// <summary>Request payload for HRMS AI Q&amp;A.</summary>
@@ -133,6 +138,13 @@ public sealed class HrmsAiController(
             return BadRequest(new { error = "Prompt is required." });
         }
 
+        if (string.IsNullOrWhiteSpace(request.Month) || !PayMonthRegex().IsMatch(request.Month.Trim()))
+        {
+            return BadRequest(new { error = "Month must be in YYYY-MM format." });
+        }
+
+        var normalizedMonth = request.Month.Trim();
+
         if (request.Prompt.Length > MaxPromptLength)
         {
             return BadRequest(new { error = $"Prompt must not exceed {MaxPromptLength} characters." });
@@ -147,7 +159,7 @@ public sealed class HrmsAiController(
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             return Ok(new HrmsAiResponse(
-                $"HRMS AI (local mode for {request.Month}): {request.ContextSummary ?? "No summary provided."}\n\nTip: Configure Gemini:ApiKey in appsettings to enable full generative reasoning.",
+                $"HRMS AI (local mode for {normalizedMonth}): {request.ContextSummary ?? "No summary provided."}\n\nTip: Configure Gemini:ApiKey in appsettings to enable full generative reasoning.",
                 false));
         }
 
@@ -164,7 +176,7 @@ public sealed class HrmsAiController(
                     role = "user",
                     parts = new[]
                     {
-                        new { text = $"{systemInstruction}\n\nMonth: {request.Month}\nContext:\n{request.ContextSummary}\n\nQuestion: {request.Prompt}" }
+                        new { text = $"{systemInstruction}\n\nMonth: {normalizedMonth}\nContext:\n{request.ContextSummary}\n\nQuestion: {request.Prompt}" }
                     }
                 }
             }
@@ -180,7 +192,7 @@ public sealed class HrmsAiController(
         {
             logger.LogWarning("HRMS AI Ask falling back to local summary after Gemini HTTP {StatusCode}.", lastStatusCode);
             return Ok(new HrmsAiResponse(
-                $"HRMS AI (local fallback for {request.Month} — Gemini returned HTTP {lastStatusCode}). Local summary:\n{request.ContextSummary ?? "No summary provided."}",
+                $"HRMS AI (local fallback for {normalizedMonth} — Gemini returned HTTP {lastStatusCode}). Local summary:\n{request.ContextSummary ?? "No summary provided."}",
                 false));
         }
 
@@ -188,7 +200,7 @@ public sealed class HrmsAiController(
         {
             logger.LogWarning("HRMS AI Ask falling back to local summary because Gemini was unreachable.");
             return Ok(new HrmsAiResponse(
-                $"HRMS AI (local fallback for {request.Month} — Gemini unavailable right now). Local summary:\n{request.ContextSummary ?? "No summary provided."}",
+                $"HRMS AI (local fallback for {normalizedMonth} — Gemini unavailable right now). Local summary:\n{request.ContextSummary ?? "No summary provided."}",
                 false));
         }
 
@@ -261,7 +273,52 @@ public sealed class HrmsAiController(
                 text,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
 
-            return Ok(new ParseStaffTextResponse(parsed, true));
+            var validated = new List<ParsedStaffDraft>(parsed.Count);
+            foreach (var draft in parsed)
+            {
+                var name = draft.Name?.Trim() ?? string.Empty;
+                var dept = draft.Dept?.Trim() ?? string.Empty;
+                var role = draft.Role?.Trim() ?? string.Empty;
+                var rawShift = draft.Shift?.Trim() ?? string.Empty;
+
+                if (string.IsNullOrEmpty(name) || name.Length > MaxNameLength)
+                {
+                    continue;
+                }
+
+                if (string.IsNullOrEmpty(dept) || dept.Length > MaxDeptLength)
+                {
+                    continue;
+                }
+
+                if (string.IsNullOrEmpty(role) || role.Length > MaxRoleLength)
+                {
+                    continue;
+                }
+
+                string shift;
+                if (string.Equals(rawShift, "Day", StringComparison.OrdinalIgnoreCase))
+                {
+                    shift = "Day";
+                }
+                else if (string.Equals(rawShift, "Night", StringComparison.OrdinalIgnoreCase))
+                {
+                    shift = "Night";
+                }
+                else
+                {
+                    continue;
+                }
+
+                if (draft.Gross <= 0m || draft.Gross > MaxGrossSalary)
+                {
+                    continue;
+                }
+
+                validated.Add(new ParsedStaffDraft(name, dept, role, shift, draft.Gross));
+            }
+
+            return Ok(new ParseStaffTextResponse(validated, true));
         }
         catch (Exception ex)
         {
@@ -269,4 +326,7 @@ public sealed class HrmsAiController(
             return Ok(new ParseStaffTextResponse(Array.Empty<ParsedStaffDraft>(), false));
         }
     }
+
+    [GeneratedRegex(@"^\d{4}-(0[1-9]|1[0-2])$")]
+    private static partial Regex PayMonthRegex();
 }

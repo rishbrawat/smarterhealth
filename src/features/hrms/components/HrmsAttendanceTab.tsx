@@ -67,17 +67,41 @@ const STATUS_BADGE_CLASSES: Record<AttendanceStatus, string> = {
   F: 'text-[var(--ink-muted)]/50',
 };
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
 function normalizeDate(value: string): string | null {
   const trimmed = value.trim();
   const iso = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (iso) {
-    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+    const year = Number(iso[1]);
+    const month = Number(iso[2]);
+    const day = Number(iso[3]);
+    if (!isValidCalendarDate(year, month, day)) return null;
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   }
   const dmy = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (dmy) {
-    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (!isValidCalendarDate(year, month, day)) return null;
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   }
   return null;
+}
+
+function isValidMonthKey(value: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
 
 export function HrmsAttendanceTab({
@@ -142,53 +166,84 @@ export function HrmsAttendanceTab({
       const text = String(reader.result ?? '');
       const rawRows = text
         .split(/\r?\n/)
-        .map((line) => line.split(',').map((cell) => cell.trim()))
-        .filter((row) => row.some((cell) => cell !== ''));
+        .map((line, idx) => ({
+          line: idx + 1,
+          cells: line.split(',').map((cell) => cell.trim()),
+        }))
+        .filter((row) => row.cells.some((cell) => cell !== ''));
 
       if (rawRows.length < 2) {
         toast.error('CSV file is empty or missing data rows.');
         return;
       }
 
-      const headers = rawRows[0].map((h) => h.toLowerCase());
+      const headers = rawRows[0].cells.map((h) => h.toLowerCase());
       const idIdx = headers.findIndex((h) => /^(emp(loyee)?\s*_?id|id|code)$/.test(h));
       const dateIdx = headers.indexOf('date');
       const statusIdx = headers.findIndex((h) => h === 'status' || h === 'attendance');
 
       const parsed: ParsedRow[] = [];
-      const pushRow = (rawId: string, normDate: string | null, rawStatus: string, line: number) => {
-        const emp = employees.find((e) => e.id.toLowerCase() === rawId.trim().toLowerCase());
-        const mapped = STATUS_MAP[rawStatus.trim().toLowerCase()];
+      const pushRow = (
+        rawId: string,
+        rawDate: string,
+        normDate: string | null,
+        rawStatus: string,
+        line: number,
+        malformedError?: string
+      ) => {
+        const trimmedId = rawId.trim();
+        const trimmedDate = rawDate.trim();
+        const trimmedStatus = rawStatus.trim();
+        const emp = trimmedId
+          ? employees.find((e) => e.id.toLowerCase() === trimmedId.toLowerCase())
+          : undefined;
+        const mapped = STATUS_MAP[trimmedStatus.toLowerCase()];
+        const monthKey = normDate ? normDate.slice(0, 7) : '';
         let error = '';
 
-        if (!emp) error = 'Unknown employee ID';
-        else if (!normDate) error = 'Invalid date';
+        if (malformedError) error = malformedError;
+        else if (!trimmedId) error = 'Missing employee ID';
+        else if (!emp) error = 'Unknown employee ID';
+        else if (!trimmedDate) error = 'Missing date';
+        else if (!normDate || !isValidMonthKey(monthKey)) error = 'Invalid calendar date';
+        else if (!trimmedStatus) error = 'Missing status';
         else if (!mapped) error = 'Status must be P / A / H / L';
         else if (normDate > todayKey) error = 'Future date';
-        else if ((payrollStatuses[normDate.slice(0, 7)] ?? 'draft') !== 'draft') {
+        else if ((payrollStatuses[monthKey] ?? 'draft') !== 'draft') {
           error = 'Month is locked for payroll';
         } else if (dayOfWeek(normDate) === 0) error = 'Weekly off (Sunday) — skipped';
 
         parsed.push({
           line,
-          id: emp ? emp.id : rawId,
+          id: emp ? emp.id : trimmedId || '—',
           name: emp ? emp.name : '—',
-          dateStr: normDate ?? '—',
-          status: mapped ?? rawStatus,
+          dateStr: normDate ?? (trimmedDate || '—'),
+          status: mapped ?? (trimmedStatus || '—'),
           error,
         });
       };
 
       if (idIdx > -1 && dateIdx > -1 && statusIdx > -1) {
-        rawRows.slice(1).forEach((row, idx) => {
-          pushRow(row[idIdx] ?? '', normalizeDate(row[dateIdx] ?? ''), row[statusIdx] ?? '', idx + 2);
+        const minCols = Math.max(idIdx, dateIdx, statusIdx) + 1;
+        rawRows.slice(1).forEach(({ line, cells }) => {
+          const rawId = cells[idIdx] ?? '';
+          const rawDate = cells[dateIdx] ?? '';
+          const rawStatus = cells[statusIdx] ?? '';
+          const malformedError =
+            cells.length < minCols ? 'Malformed CSV row (missing columns)' : undefined;
+          pushRow(rawId, rawDate, normalizeDate(rawDate), rawStatus, line, malformedError);
         });
       } else {
-        rawRows.slice(1).forEach((row, idx) => {
+        if (!isValidMonthKey(month)) {
+          toast.error('Selected month is invalid.');
+          return;
+        }
+        rawRows.slice(1).forEach(({ line, cells }) => {
           for (let d = 1; d <= totalDays; d++) {
             const colIdx = headers.indexOf(String(d));
-            if (colIdx > -1 && (row[colIdx] ?? '').trim() !== '') {
-              pushRow(row[0] ?? '', dateKey(month, d), row[colIdx] ?? '', idx + 2);
+            if (colIdx > -1 && (cells[colIdx] ?? '').trim() !== '') {
+              const ds = dateKey(month, d);
+              pushRow(cells[0] ?? '', ds, normalizeDate(ds), cells[colIdx] ?? '', line);
             }
           }
         });

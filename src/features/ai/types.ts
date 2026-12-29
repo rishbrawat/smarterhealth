@@ -25,6 +25,79 @@ export interface CopilotSlide {
   note?: string | null;
 }
 
+export interface CopilotSettings {
+  writeAccessEnabled: boolean;
+  memoryEnabled: boolean;
+  ragContextEnabled: boolean;
+  streamingEnabled: boolean;
+  autoFollowUps: boolean;
+  historyTurns: number;
+  responseStyle: 'concise' | 'balanced' | 'detailed';
+}
+
+export interface CopilotActionField {
+  key: string;
+  label: string;
+  value: string;
+}
+
+export interface CopilotActionProposal {
+  actionId: string;
+  actionType: string;
+  title: string;
+  summary: string;
+  riskLevel: 'low' | 'medium' | 'high';
+  targetId?: string | null;
+  requiredScope: string;
+  fields: CopilotActionField[];
+  parameters: Record<string, string>;
+  status: 'Proposed' | 'Executed' | 'Cancelled' | 'Failed' | 'Skipped';
+  auditId?: string | null;
+  resultMessage?: string | null;
+  resolvedAt?: string | null;
+}
+
+export interface CopilotBatchResult {
+  ok: boolean;
+  status: string;
+  completedCount: number;
+  totalCount: number;
+  message: string;
+  updatedProposals: CopilotActionProposal[];
+}
+
+export interface CopilotActionResult {
+  ok: boolean;
+  status: string;
+  auditId?: string | null;
+  message: string;
+  resultData?: unknown;
+  updatedProposal?: CopilotActionProposal | null;
+}
+
+export interface CopilotActionAuditEntry {
+  auditId: string;
+  userRole: string;
+  effectiveRole: string;
+  conversationId?: string | null;
+  actionType: string;
+  targetId?: string | null;
+  summary: string;
+  status: string;
+  resultJson?: string | null;
+  errorMessage?: string | null;
+  createdAt: string;
+  resolvedAt?: string | null;
+}
+
+export interface CopilotMemoryItem {
+  memoryId: string;
+  category: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CopilotResponse {
   reply: string;
   reportTitle: string;
@@ -38,6 +111,9 @@ export interface CopilotResponse {
   conversationTitle?: string | null;
   messageId?: string | null;
   roleScope?: string | null;
+  proposedAction?: CopilotActionProposal | null;
+  proposedActions?: CopilotActionProposal[] | null;
+  memorySaved?: string | null;
 }
 
 export interface CopilotCapabilities {
@@ -94,4 +170,5 @@ export interface CopilotMessage {
   attachmentName?: string;
   timestamp: string;
   response?: CopilotResponse;
+  isNew?: boolean;
 }

@@ -37,3 +37,49 @@ begin
         on dbo.CopilotMessages (ConversationId, CreatedAt asc);
 end
 go
+
+if object_id('dbo.CopilotActionAudits', 'U') is null
+begin
+    create table dbo.CopilotActionAudits (
+        AuditId uniqueidentifier not null primary key,
+        UserId uniqueidentifier not null,
+        UserRole nvarchar(50) not null,
+        EffectiveRole nvarchar(50) not null,
+        ConversationId uniqueidentifier null,
+        MessageId uniqueidentifier null,
+        ActionType nvarchar(80) not null,
+        TargetId nvarchar(120) null,
+        Summary nvarchar(400) not null,
+        PayloadJson nvarchar(max) not null,
+        Status nvarchar(24) not null check (Status in ('Proposed', 'Executed', 'Cancelled', 'Failed')),
+        ResultJson nvarchar(max) null,
+        ErrorMessage nvarchar(1000) null,
+        CreatedAt datetime2 not null default getutcdate(),
+        ResolvedAt datetime2 null,
+        foreign key (UserId) references dbo.Users(UserId)
+    );
+
+    create index IX_CopilotActionAudits_User_CreatedAt
+        on dbo.CopilotActionAudits (UserId, CreatedAt desc);
+end
+go
+
+if object_id('dbo.CopilotMemories', 'U') is null
+begin
+    create table dbo.CopilotMemories (
+        MemoryId uniqueidentifier not null primary key,
+        UserId uniqueidentifier not null,
+        UserRole nvarchar(50) not null,
+        Category nvarchar(32) not null check (Category in ('preference', 'fact', 'workflow', 'note')),
+        Content nvarchar(1000) not null,
+        SourceConversationId uniqueidentifier null,
+        IsActive bit not null default 1,
+        CreatedAt datetime2 not null default getutcdate(),
+        UpdatedAt datetime2 not null default getutcdate(),
+        foreign key (UserId) references dbo.Users(UserId) on delete cascade
+    );
+
+    create index IX_CopilotMemories_User_Role_IsActive
+        on dbo.CopilotMemories (UserId, UserRole, IsActive);
+end
+go

@@ -87,6 +87,8 @@ export function PatientFormSections({
   };
 
   const computedAge = computeAgeYears(values?.dateOfBirth ?? '');
+  const emergencyNameRequired = Boolean(values?.emergencyContactPhone?.trim());
+  const insuranceProviderRequired = Boolean(values?.insurancePolicyNumber?.trim());
 
   return (
     <div className="space-y-8">
@@ -96,6 +98,8 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-firstName`}
             label="First Name *"
+            required
+            maxLength={100}
             provenance={isExtracted('firstName')}
             missingHighlight={isMissing('firstName')}
             error={errors.firstName?.message}
@@ -104,6 +108,7 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-middleName`}
             label="Middle Name"
+            maxLength={100}
             provenance={isExtracted('middleName')}
             error={errors.middleName?.message}
             {...registerNormalized('middleName', smartTitleCase)}
@@ -111,6 +116,8 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-lastName`}
             label="Last Name *"
+            required
+            maxLength={100}
             provenance={isExtracted('lastName')}
             missingHighlight={isMissing('lastName')}
             error={errors.lastName?.message}
@@ -124,7 +131,9 @@ export function PatientFormSections({
                 : 'Date of Birth *'
             }
             type="date"
+            required
             mono
+            min="1900-01-01"
             max={new Date().toISOString().slice(0, 10)}
             provenance={isExtracted('dateOfBirth')}
             missingHighlight={isMissing('dateOfBirth')}
@@ -134,6 +143,7 @@ export function PatientFormSections({
           <SelectField
             id={`${idPrefix}-gender`}
             label="Gender *"
+            required
             provenance={isExtracted('gender')}
             error={errors.gender?.message}
             {...register('gender')}
@@ -176,6 +186,7 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-preferredLanguage`}
             label="Preferred Language"
+            maxLength={64}
             placeholder="e.g. English"
             provenance={isExtracted('preferredLanguage')}
             error={errors.preferredLanguage?.message}
@@ -191,6 +202,8 @@ export function PatientFormSections({
             id={`${idPrefix}-phone`}
             label="Primary Phone *"
             type="tel"
+            required
+            maxLength={32}
             mono
             placeholder="(555) 234-5678"
             provenance={isExtracted('phone')}
@@ -202,6 +215,7 @@ export function PatientFormSections({
             id={`${idPrefix}-alternatePhone`}
             label="Alternate Phone"
             type="tel"
+            maxLength={32}
             mono
             provenance={isExtracted('alternatePhone')}
             error={errors.alternatePhone?.message}
@@ -211,6 +225,7 @@ export function PatientFormSections({
             id={`${idPrefix}-email`}
             label="Email Address"
             type="email"
+            maxLength={256}
             placeholder="patient@example.com"
             provenance={isExtracted('email')}
             error={errors.email?.message}
@@ -219,6 +234,8 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-addressLine1`}
             label="Street Address *"
+            required
+            maxLength={200}
             className="sm:col-span-2"
             provenance={isExtracted('addressLine1')}
             missingHighlight={isMissing('addressLine1')}
@@ -228,6 +245,7 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-addressLine2`}
             label="Apartment / Suite"
+            maxLength={200}
             provenance={isExtracted('addressLine2')}
             error={errors.addressLine2?.message}
             {...registerNormalized('addressLine2', smartTitleCase)}
@@ -235,6 +253,8 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-city`}
             label="City *"
+            required
+            maxLength={100}
             provenance={isExtracted('city')}
             missingHighlight={isMissing('city')}
             error={errors.city?.message}
@@ -243,6 +263,8 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-stateProvince`}
             label="State / Province *"
+            required
+            maxLength={100}
             provenance={isExtracted('stateProvince')}
             missingHighlight={isMissing('stateProvince')}
             error={errors.stateProvince?.message}
@@ -252,6 +274,8 @@ export function PatientFormSections({
             <TextField
               id={`${idPrefix}-postalCode`}
               label="Postal Code *"
+              required
+              maxLength={24}
               mono
               provenance={isExtracted('postalCode')}
               missingHighlight={isMissing('postalCode')}
@@ -261,6 +285,7 @@ export function PatientFormSections({
             <TextField
               id={`${idPrefix}-country`}
               label="Country"
+              maxLength={100}
               provenance={isExtracted('country')}
               error={errors.country?.message}
               {...registerNormalized('country', smartTitleCase)}
@@ -276,7 +301,9 @@ export function PatientFormSections({
         <div className={`mt-4 grid ${gridCols3} gap-4`}>
           <TextField
             id={`${idPrefix}-ecName`}
-            label="Emergency Contact Name"
+            label={emergencyNameRequired ? 'Emergency Contact Name *' : 'Emergency Contact Name'}
+            required={emergencyNameRequired}
+            maxLength={150}
             provenance={isExtracted('emergencyContactName')}
             error={errors.emergencyContactName?.message}
             {...registerNormalized('emergencyContactName', smartTitleCase)}
@@ -285,6 +312,7 @@ export function PatientFormSections({
             id={`${idPrefix}-ecPhone`}
             label="Emergency Phone"
             type="tel"
+            maxLength={32}
             mono
             provenance={isExtracted('emergencyContactPhone')}
             error={errors.emergencyContactPhone?.message}
@@ -293,6 +321,7 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-ecRelation`}
             label="Relationship"
+            maxLength={64}
             placeholder="e.g. Spouse, Parent"
             provenance={isExtracted('emergencyContactRelation')}
             error={errors.emergencyContactRelation?.message}
@@ -300,7 +329,13 @@ export function PatientFormSections({
           />
           <TextField
             id={`${idPrefix}-insProvider`}
-            label="Primary Insurance Provider"
+            label={
+              insuranceProviderRequired
+                ? 'Primary Insurance Provider *'
+                : 'Primary Insurance Provider'
+            }
+            required={insuranceProviderRequired}
+            maxLength={150}
             placeholder="e.g. BlueCross BlueShield"
             provenance={isExtracted('primaryInsuranceProvider')}
             error={errors.primaryInsuranceProvider?.message}
@@ -309,6 +344,7 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-insPolicy`}
             label="Policy / Member Number"
+            maxLength={100}
             mono
             provenance={isExtracted('insurancePolicyNumber')}
             error={errors.insurancePolicyNumber?.message}
@@ -317,6 +353,7 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-insGroup`}
             label="Group Number"
+            maxLength={100}
             mono
             provenance={isExtracted('insuranceGroupNumber')}
             error={errors.insuranceGroupNumber?.message}
@@ -325,6 +362,7 @@ export function PatientFormSections({
           <TextField
             id={`${idPrefix}-allergies`}
             label="Known Allergies &amp; Clinical Alerts"
+            maxLength={500}
             className={compactGrid ? 'sm:col-span-2' : 'sm:col-span-2 lg:col-span-3'}
             placeholder="e.g. Penicillin, Latex, or NKDA"
             provenance={isExtracted('allergies')}

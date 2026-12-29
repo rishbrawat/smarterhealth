@@ -19,6 +19,7 @@ public sealed class PatientsController(ISender sender) : ApiControllerBase
     [HttpGet]
     [Authorize(Roles = $"{UserRoles.FrontDesk},{UserRoles.Admin},{UserRoles.Doctor}")]
     [ProducesResponseType(typeof(PagedResultDto<PatientDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<PagedResultDto<PatientDto>>> GetAll(
         [FromQuery] string? search,
         [FromQuery] string? gender,
@@ -27,9 +28,25 @@ public sealed class PatientsController(ISender sender) : ApiControllerBase
         [FromQuery] string? sortDir = "desc",
         [FromQuery] int pageNumber = 1,
         [FromQuery] int pageSize = 25,
-        CancellationToken ct = default) =>
-        Ok(await sender.Send(
-            new GetPatientsQuery(search, gender, registrationSource, sortBy, sortDir, pageNumber, pageSize), ct));
+        CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(gender) && !PatientGenders.All.Contains(gender))
+            return BadRequest("Invalid gender filter value.");
+
+        if (!string.IsNullOrWhiteSpace(registrationSource) &&
+            registrationSource is not (RegistrationSources.Manual or RegistrationSources.Ai))
+            return BadRequest("Invalid registrationSource filter value. Must be 'Manual' or 'AI'.");
+
+        var normalizedSortDir = string.IsNullOrWhiteSpace(sortDir) ? "desc" : sortDir.Trim().ToLowerInvariant();
+        if (normalizedSortDir is not ("asc" or "desc"))
+            return BadRequest("sortDir must be 'asc' or 'desc'.");
+
+        var safePage = Math.Max(1, pageNumber);
+        var safeSize = Math.Clamp(pageSize, 1, 100);
+
+        return Ok(await sender.Send(
+            new GetPatientsQuery(search, gender, registrationSource, sortBy, normalizedSortDir, safePage, safeSize), ct));
+    }
 
     /// <summary>Retrieves an active patient demographic record by identifier.</summary>
     [HttpGet("{patientId:guid}")]

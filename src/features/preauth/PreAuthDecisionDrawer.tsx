@@ -48,6 +48,7 @@ export function PreAuthDecisionDrawer({
     register,
     handleSubmit,
     reset,
+    watch,
     formState: { errors, isSubmitting },
   } = useForm<UpdatePreAuthStatusFormValues>({
     resolver: yupResolver(updatePreAuthStatusSchema),
@@ -58,6 +59,11 @@ export function PreAuthDecisionDrawer({
     },
     mode: 'onTouched',
   });
+
+  const selectedStatus = watch('status');
+  const authCodeRequired = selectedStatus === 'Approved';
+  const notesRequired =
+    selectedStatus === 'Denied' || selectedStatus === 'More Info Required';
 
   useEffect(() => {
     if (record) {
@@ -274,7 +280,8 @@ export function PreAuthDecisionDrawer({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <SelectField
                     id="pa-drawer-status"
-                    label="Authorization Status"
+                    label="Authorization Status *"
+                    required
                     error={errors.status?.message}
                     {...register('status')}
                   >
@@ -287,7 +294,13 @@ export function PreAuthDecisionDrawer({
 
                   <TextField
                     id="pa-drawer-code"
-                    label="Payer Authorization Code"
+                    label={
+                      authCodeRequired
+                        ? 'Payer Authorization Code *'
+                        : 'Payer Authorization Code'
+                    }
+                    required={authCodeRequired}
+                    maxLength={100}
                     mono
                     placeholder="Issued payer approval reference"
                     error={errors.payerAuthorizationCode?.message}
@@ -297,7 +310,11 @@ export function PreAuthDecisionDrawer({
 
                 <TextareaField
                   id="pa-drawer-notes"
-                  label="Reviewer / Payer Notes"
+                  label={
+                    notesRequired ? 'Reviewer / Payer Notes *' : 'Reviewer / Payer Notes'
+                  }
+                  required={notesRequired}
+                  maxLength={1000}
                   rows={3}
                   placeholder="Document payer determination notes or requested follow-up records..."
                   error={errors.reviewerNotes?.message}

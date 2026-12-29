@@ -38,6 +38,12 @@ public sealed class SmarterHealthDbContext(DbContextOptions<SmarterHealthDbConte
     public DbSet<CopilotMessage> CopilotMessages => Set<CopilotMessage>();
 
     /// <inheritdoc />
+    public DbSet<CopilotActionAudit> CopilotActionAudits => Set<CopilotActionAudit>();
+
+    /// <inheritdoc />
+    public DbSet<CopilotMemory> CopilotMemories => Set<CopilotMemory>();
+
+    /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasSequence<int>("SEQ_PatientMRN", "dbo")
@@ -170,4 +176,10 @@ public sealed class SmarterHealthReadDbContext(SmarterHealthDbContext dbContext)
 
     /// <inheritdoc />
     public IQueryable<CopilotMessage> CopilotMessages => dbContext.CopilotMessages.AsNoTracking();
+
+    /// <inheritdoc />
+    public IQueryable<CopilotActionAudit> CopilotActionAudits => dbContext.CopilotActionAudits.AsNoTracking();
+
+    /// <inheritdoc />
+    public IQueryable<CopilotMemory> CopilotMemories => dbContext.CopilotMemories.AsNoTracking();
 }

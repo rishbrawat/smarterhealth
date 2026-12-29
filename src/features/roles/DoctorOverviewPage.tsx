@@ -5,6 +5,7 @@ import type { AppSection, PreAuthorizationRecord } from '../../shared/types/heal
 import { AlertBanner, EmptyLedger, PageHeader } from '../../shared/ui/Primitives';
 import { PreAuthStatusBadge, UrgencyBadge } from '../../shared/ui/StatusBadge';
 import { formatEditorialDate } from '../../shared/utils/formatters';
+import { useDataChanged } from '../../shared/utils/dataEvents';
 
 interface DoctorOverviewPageProps {
   doctorName: string;
@@ -75,6 +76,10 @@ export function DoctorOverviewPage({ doctorName, onNavigate }: DoctorOverviewPag
       controller.abort();
     };
   }, [reloadTick]);
+
+  useDataChanged(['preauths', 'patients', 'dashboard'], () => {
+    setReloadTick((tick) => tick + 1);
+  });
 
   const kpiItems = [
     {
