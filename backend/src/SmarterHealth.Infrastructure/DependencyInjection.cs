@@ -41,6 +41,7 @@ public static class DependencyInjection
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddSingleton<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddSingleton<IRefreshTokenService, RefreshTokenService>();
+        services.AddSingleton<IGeminiKeyProvider, GeminiKeyProvider>();
         services.AddHttpClient("GeminiClient", client => client.Timeout = TimeSpan.FromSeconds(45));
         services.AddScoped<IAiPatientIntakeService, GeminiPatientIntakeService>();
 

@@ -1,75 +1,106 @@
+-- SmarterHealth HRMS tables, seed departments, and helper SQL objects
+-- Production rollout order: 1) schema.sql -> 2) hrms_tables.sql -> 3) copilot_tables.sql
+-- Keep table definitions, CHECK constraints, and FK delete behaviors in sync with DevelopmentDatabaseInitializer.cs.
+
 use SmarterHealthDB;
 go
 
-create table HrmsDepartments (
-    DepartmentId int identity(1,1) primary key,
-    DepartmentName nvarchar(80) not null unique
+if object_id('dbo.HrmsDepartments', 'U') is null
+begin
+    create table dbo.HrmsDepartments (
+        DepartmentId int identity(1,1) primary key,
+        DepartmentName nvarchar(80) not null unique
+    );
+end
+go
+
+if object_id('dbo.HrmsEmployees', 'U') is null
+begin
+    create table dbo.HrmsEmployees (
+        EmployeeId int identity(1,1) primary key,
+        UserId uniqueidentifier null,
+        EmployeeCode nvarchar(16) not null unique,
+        FullName nvarchar(150) not null,
+        DepartmentId int not null,
+        RoleTitle nvarchar(100) not null,
+        ShiftType nvarchar(16) not null default 'Day'
+            constraint CK_HrmsEmployees_ShiftType check (ShiftType in ('Day', 'Night')),
+        MonthlyGross decimal(12, 2) not null
+            constraint CK_HrmsEmployees_MonthlyGross check (MonthlyGross > 0),
+        IsActive bit not null default 1,
+        CreatedAt datetime2 not null default getutcdate(),
+        foreign key (UserId) references dbo.Users(UserId) on delete set null,
+        foreign key (DepartmentId) references dbo.HrmsDepartments(DepartmentId)
+    );
+end
+go
+
+if object_id('dbo.HrmsAttendanceRecords', 'U') is null
+begin
+    create table dbo.HrmsAttendanceRecords (
+        AttendanceId int identity(1,1) primary key,
+        EmployeeId int not null,
+        AttendanceDate date not null,
+        Status nvarchar(2) not null
+            constraint CK_HrmsAttendanceRecords_Status check (Status in ('P', 'A', 'H', 'L', 'WO', 'HO')),
+        CheckInTime time null,
+        CheckOutTime time null,
+        HoursWorked decimal(4, 2) not null default 0,
+        IsLate bit not null default 0,
+        IsManual bit not null default 0,
+        foreign key (EmployeeId) references dbo.HrmsEmployees(EmployeeId) on delete cascade,
+        constraint UQ_HrmsAttendance_Employee_Date unique (EmployeeId, AttendanceDate)
+    );
+end
+go
+
+if object_id('dbo.HrmsLeaveRequests', 'U') is null
+begin
+    create table dbo.HrmsLeaveRequests (
+        LeaveRequestId int identity(1,1) primary key,
+        EmployeeId int not null,
+        LeaveType nvarchar(16) not null
+            constraint CK_HrmsLeaveRequests_LeaveType check (LeaveType in ('Sick', 'Casual', 'Earned', 'Unpaid')),
+        FromDate date not null,
+        ToDate date not null,
+        Reason nvarchar(300) not null,
+        Status nvarchar(16) not null default 'Pending'
+            constraint CK_HrmsLeaveRequests_Status check (Status in ('Pending', 'Approved', 'Rejected')),
+        CreatedAt datetime2 not null default getutcdate(),
+        foreign key (EmployeeId) references dbo.HrmsEmployees(EmployeeId) on delete cascade
+    );
+end
+go
+
+if object_id('dbo.HrmsPayrollRuns', 'U') is null
+begin
+    create table dbo.HrmsPayrollRuns (
+        PayrollRunId int identity(1,1) primary key,
+        PayMonth nvarchar(7) not null unique,
+        Status nvarchar(16) not null default 'draft'
+            constraint CK_HrmsPayrollRuns_Status check (Status in ('draft', 'locked', 'approved', 'paid')),
+        UpdatedAt datetime2 not null default getutcdate()
+    );
+end
+go
+
+insert into dbo.HrmsDepartments (DepartmentName)
+select v.DepartmentName
+from (values
+    ('Medical'),
+    ('Nursing'),
+    ('Pharmacy'),
+    ('Laboratory'),
+    ('Radiology'),
+    ('Admin'),
+    ('Support')
+) as v(DepartmentName)
+where not exists (
+    select 1 from dbo.HrmsDepartments d where d.DepartmentName = v.DepartmentName
 );
 go
 
-create table HrmsEmployees (
-    EmployeeId int identity(1,1) primary key,
-    UserId uniqueidentifier null,
-    EmployeeCode nvarchar(16) not null unique,
-    FullName nvarchar(150) not null,
-    DepartmentId int not null,
-    RoleTitle nvarchar(100) not null,
-    ShiftType nvarchar(16) not null default 'Day' check (ShiftType in ('Day', 'Night')),
-    MonthlyGross decimal(12, 2) not null check (MonthlyGross > 0),
-    IsActive bit not null default 1,
-    CreatedAt datetime2 not null default getutcdate(),
-    foreign key (UserId) references Users(UserId),
-    foreign key (DepartmentId) references HrmsDepartments(DepartmentId)
-);
-go
-
-create table HrmsAttendanceRecords (
-    AttendanceId int identity(1,1) primary key,
-    EmployeeId int not null,
-    AttendanceDate date not null,
-    Status char(2) not null check (Status in ('P', 'A', 'H', 'L', 'WO', 'HO')),
-    CheckInTime time,
-    CheckOutTime time,
-    HoursWorked decimal(4, 2) not null default 0,
-    IsLate bit not null default 0,
-    IsManual bit not null default 0,
-    foreign key (EmployeeId) references HrmsEmployees(EmployeeId),
-    unique (EmployeeId, AttendanceDate)
-);
-go
-
-create table HrmsLeaveRequests (
-    LeaveRequestId int identity(1,1) primary key,
-    EmployeeId int not null,
-    LeaveType nvarchar(16) not null check (LeaveType in ('Sick', 'Casual', 'Earned', 'Unpaid')),
-    FromDate date not null,
-    ToDate date not null,
-    Reason nvarchar(300) not null,
-    Status nvarchar(16) not null default 'Pending' check (Status in ('Pending', 'Approved', 'Rejected')),
-    CreatedAt datetime2 not null default getutcdate(),
-    foreign key (EmployeeId) references HrmsEmployees(EmployeeId)
-);
-go
-
-create table HrmsPayrollRuns (
-    PayrollRunId int identity(1,1) primary key,
-    PayMonth char(7) not null unique,
-    Status nvarchar(16) not null default 'draft' check (Status in ('draft', 'locked', 'approved', 'paid')),
-    UpdatedAt datetime2 not null default getutcdate()
-);
-go
-
-insert into HrmsDepartments (DepartmentName) values
-('Medical'),
-('Nursing'),
-('Pharmacy'),
-('Laboratory'),
-('Radiology'),
-('Admin'),
-('Support');
-go
-
-create function fn_CalculateLopDays (
+create or alter function dbo.fn_CalculateLopDays (
     @AbsentDays int,
     @HalfDays int
 )
@@ -80,8 +111,8 @@ begin
 end;
 go
 
-create procedure sp_GetHrmsMonthlySummary
-    @PayMonth char(7)
+create or alter procedure dbo.sp_GetHrmsMonthlySummary
+    @PayMonth nvarchar(7)
 as
 begin
     select
@@ -96,9 +127,9 @@ begin
             sum(case when a.Status = 'A' then 1 else 0 end),
             sum(case when a.Status = 'H' then 1 else 0 end)
         ) as LopDays
-    from HrmsEmployees e
-    inner join HrmsDepartments d on e.DepartmentId = d.DepartmentId
-    left join HrmsAttendanceRecords a
+    from dbo.HrmsEmployees e
+    inner join dbo.HrmsDepartments d on e.DepartmentId = d.DepartmentId
+    left join dbo.HrmsAttendanceRecords a
         on e.EmployeeId = a.EmployeeId
         and convert(char(7), a.AttendanceDate, 120) = @PayMonth
     where e.IsActive = 1

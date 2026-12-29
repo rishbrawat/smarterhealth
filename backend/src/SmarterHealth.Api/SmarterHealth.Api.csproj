@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SmarterHealth.Api</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <UserSecretsId>3bde1065-ea01-46d6-9730-18faa4f84e4a</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

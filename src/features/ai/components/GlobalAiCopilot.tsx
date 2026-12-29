@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import {
   ArrowUp,
   ListPlus,
@@ -15,27 +15,14 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { apiClient, type CopilotAskPayload } from '../../../shared/api/apiClient';
 import { SECTION_PATHS } from '../../../shared/routing/routes';
-import type { AppSection, AuthUser, UserRole } from '../../../shared/types/healthcare';
+import type { AppSection, AuthUser } from '../../../shared/types/healthcare';
 import { RoleScopeBadgeSwitcher } from '../../../shared/ui/RoleBadge';
 import { ROLE_LABELS } from '../../../shared/utils/formatters';
+import { useCopilotChat } from '../hooks/useCopilotChat';
 import { CopilotAssistantTurn } from './CopilotAssistantTurn';
 import { CopilotSettingsModal } from './CopilotSettingsModal';
 import { SlashCommandMenu } from './SlashCommandMenu';
-import type {
-  CopilotActionProposal,
-  CopilotAttachment,
-  CopilotCapabilities,
-  CopilotMessage,
-  CopilotResponse,
-} from '../types';
-import { useCopilotSettings } from '../utils/copilotSettings';
-import {
-  filterSlashCommands,
-  isSlashCommandQuery,
-  type SlashCommandDef,
-} from '../utils/slashCommands';
 
 interface GlobalAiCopilotProps {
   open: boolean;
@@ -92,22 +79,6 @@ const SECTION_PROMPTS: Record<AppSection, string[]> = {
   ],
 };
 
-const TEXT_EXTENSIONS = /\.(txt|md|csv|json|log)$/i;
-const BINARY_MIMES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
-
-function readFileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result ?? '');
-      const comma = result.indexOf(',');
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-    };
-    reader.onerror = () => reject(new Error('Failed to read file.'));
-    reader.readAsDataURL(file);
-  });
-}
-
 export function GlobalAiCopilot({
   open,
   onClose,
@@ -115,82 +86,55 @@ export function GlobalAiCopilot({
   activeSection,
 }: GlobalAiCopilotProps) {
   const navigate = useNavigate();
-  const { settings, updateSettings, resetSettings } = useCopilotSettings();
-  const [messages, setMessages] = useState<CopilotMessage[]>([]);
-  const [conversationId, setConversationId] = useState<string | null>(null);
-  const [scopeRole, setScopeRole] = useState<UserRole>(user.role);
-  const [capabilities, setCapabilities] = useState<CopilotCapabilities | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [prompt, setPrompt] = useState('');
-  const [slashDismissed, setSlashDismissed] = useState(false);
-  const [slashActiveIndex, setSlashActiveIndex] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
-  const [attachment, setAttachment] = useState<CopilotAttachment | null>(null);
-  const [promptQueue, setPromptQueue] = useState<
-    Array<{ id: string; content: string; attachment: CopilotAttachment | null }>
-  >([]);
-  const [queuePaused, setQueuePaused] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const scrollEndRef = useRef<HTMLDivElement | null>(null);
-  const streamAbortRef = useRef<AbortController | null>(null);
-  const stoppedManuallyRef = useRef(false);
-
-  const slashCommands = useMemo(
-    () =>
-      isSlashCommandQuery(prompt)
-        ? filterSlashCommands(prompt, scopeRole, settings.writeAccessEnabled)
-        : [],
-    [prompt, scopeRole, settings.writeAccessEnabled]
-  );
-  const showSlashMenu = !slashDismissed && isSlashCommandQuery(prompt) && slashCommands.length > 0;
-
-  useEffect(() => {
-    setSlashActiveIndex(0);
-  }, [prompt]);
-
-  const handleSelectSlashCommand = useCallback((cmd: SlashCommandDef) => {
-    setPrompt(cmd.template);
-    setSlashDismissed(true);
-    setSlashActiveIndex(0);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (el) {
-        el.focus();
-        const pos = cmd.template.length;
-        el.setSelectionRange(pos, pos);
-      }
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!open) {
-      streamAbortRef.current?.abort();
-      streamAbortRef.current = null;
-      setStreamingMessageId(null);
-      setLoading(false);
-      setQueuePaused((prev) => (prev ? prev : promptQueue.length > 0));
-      return;
-    }
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const caps = await apiClient.getCopilotCapabilities(scopeRole, controller.signal);
-        setCapabilities(caps);
-      } catch {
-        // Ignore transient errors
-      }
-    })();
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, scopeRole]);
-
-  useEffect(() => {
-    return () => {
-      streamAbortRef.current?.abort();
-    };
-  }, []);
+  const {
+    settings,
+    updateSettings,
+    resetSettings,
+    settingsOpen,
+    setSettingsOpen,
+    scopeRole,
+    setScopeRole,
+    capabilities,
+    conversationId,
+    messages,
+    loading,
+    streamingMessageId,
+    prompt,
+    handlePromptChange,
+    slashCommands,
+    showSlashMenu,
+    slashActiveIndex,
+    setSlashActiveIndex,
+    setSlashDismissed,
+    openSlashMenu,
+    handleSelectSlashCommand,
+    handleComposerKeyDown,
+    attachment,
+    handleFileSelected,
+    clearAttachment,
+    promptQueue,
+    queuePaused,
+    toggleQueuePaused,
+    clearQueue,
+    moveQueuedPromptUp,
+    removeQueuedPrompt,
+    sendPrompt,
+    stopCurrentGeneration,
+    resetChat,
+    handleProposalUpdated,
+    handleBatchUpdated,
+    handleServerExport,
+    handleTypingProgress,
+    fileInputRef,
+    textareaRef,
+    scrollEndRef,
+  } = useCopilotChat({
+    mode: 'drawer',
+    userRole: user.role,
+    activeSection,
+    active: open,
+    reportTitleFallback: 'Scopilot Report',
+  });
 
   useEffect(() => {
     if (!open || settingsOpen) return;
@@ -205,327 +149,7 @@ export function GlobalAiCopilot({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, settingsOpen, showSlashMenu, onClose]);
-
-  useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading]);
-
-  async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    if (file.size > 10 * 1024 * 1024) {
-      toast.error('Please upload a file smaller than 10 MB.');
-      return;
-    }
-
-    try {
-      if (BINARY_MIMES.has(file.type)) {
-        const base64 = await readFileAsBase64(file);
-        setAttachment({
-          name: file.name,
-          mimeType: file.type,
-          base64,
-          sizeBytes: file.size,
-        });
-        toast.success(`Attached ${file.name}`);
-      } else if (TEXT_EXTENSIONS.test(file.name) || file.type.startsWith('text/')) {
-        const text = (await file.text()).slice(0, 30000);
-        setAttachment({
-          name: file.name,
-          mimeType: file.type || 'text/plain',
-          text,
-          sizeBytes: file.size,
-        });
-        toast.success(`Attached ${file.name}`);
-      } else {
-        toast.error('Supported files: PDF, PNG, JPEG, WEBP, CSV, TXT, MD, JSON.');
-      }
-    } catch {
-      toast.error('Unable to read the selected file.');
-    }
-  }
-
-  function stopCurrentGeneration() {
-    if (!loading) return;
-    stoppedManuallyRef.current = true;
-    streamAbortRef.current?.abort();
-    streamAbortRef.current = null;
-    if (promptQueue.length > 0) {
-      setQueuePaused(true);
-    }
-    const activeStreamId = streamingMessageId;
-    setStreamingMessageId(null);
-    setLoading(false);
-    if (activeStreamId) {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === activeStreamId && !m.content.trim()
-            ? { ...m, content: 'Generation stopped.' }
-            : m
-        )
-      );
-    }
-    toast.info(
-      promptQueue.length > 0
-        ? 'Stopped. Queue paused so you can review before continuing.'
-        : 'Generation stopped.'
-    );
-  }
-
-  function enqueuePrompt(content: string, att: CopilotAttachment | null) {
-    const clean = content.trim();
-    if (!clean) return;
-    setPromptQueue((prev) => [
-      ...prev,
-      {
-        id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        content: clean,
-        attachment: att,
-      },
-    ]);
-    setPrompt('');
-    setAttachment(null);
-  }
-
-  async function sendPrompt(textOverride?: string, attachmentOverride?: CopilotAttachment | null) {
-    const content = (textOverride ?? prompt).trim();
-    if (!content) return;
-
-    const currentAttachment = attachmentOverride !== undefined ? attachmentOverride : attachment;
-    if (loading) {
-      enqueuePrompt(content, currentAttachment);
-      return;
-    }
-
-    stoppedManuallyRef.current = false;
-    const userMsg: CopilotMessage = {
-      id: `u-${Date.now()}`,
-      role: 'user',
-      content,
-      attachmentName: currentAttachment?.name,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    setMessages((prev) => [...prev, userMsg]);
-    setPrompt('');
-    setAttachment(null);
-    setLoading(true);
-
-    const payload: CopilotAskPayload = {
-      prompt: content,
-      conversationId: conversationId ?? undefined,
-      activeSection,
-      scopeRole,
-      attachmentName: currentAttachment?.name,
-      attachmentMimeType: currentAttachment?.mimeType,
-      attachmentBase64: currentAttachment?.base64,
-      attachmentText: currentAttachment?.text,
-      settings,
-    };
-
-    const appendNonStreamFallback = async () => {
-      streamAbortRef.current?.abort();
-      const controller = new AbortController();
-      streamAbortRef.current = controller;
-      const response = await apiClient.askGlobalCopilot(payload, controller.signal);
-      if (controller.signal.aborted || stoppedManuallyRef.current) return;
-      if (response.conversationId) {
-        setConversationId(response.conversationId);
-      }
-      const assistantMsg: CopilotMessage = {
-        id: response.messageId ?? `a-${Date.now()}`,
-        role: 'assistant',
-        content: response.reply,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        response,
-        isNew: true,
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
-    };
-
-    try {
-      if (settings.streamingEnabled) {
-        streamAbortRef.current?.abort();
-        const controller = new AbortController();
-        streamAbortRef.current = controller;
-
-        const streamId = `stream-${Date.now()}`;
-        const streamTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        let receivedAnyText = false;
-        let finished = false;
-        let streamError: Error | null = null;
-
-        setStreamingMessageId(streamId);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: streamId,
-            role: 'assistant',
-            content: '',
-            timestamp: streamTime,
-            isNew: false,
-          },
-        ]);
-
-        await apiClient.streamGlobalCopilot(
-          payload,
-          {
-            onMeta: (meta) => {
-              if (meta.conversationId) {
-                setConversationId(meta.conversationId);
-              }
-            },
-            onDelta: (delta) => {
-              if (!delta) return;
-              receivedAnyText = true;
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === streamId ? { ...m, content: m.content + delta } : m
-                )
-              );
-            },
-            onDone: (finalResponse: CopilotResponse) => {
-              finished = true;
-              if (finalResponse.conversationId) {
-                setConversationId(finalResponse.conversationId);
-              }
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === streamId
-                    ? {
-                        id: finalResponse.messageId ?? streamId,
-                        role: 'assistant',
-                        content: finalResponse.reply,
-                        timestamp: streamTime,
-                        response: finalResponse,
-                        isNew: false,
-                      }
-                    : m
-                )
-              );
-              setStreamingMessageId(null);
-            },
-            onError: (err) => {
-              streamError = err;
-            },
-          },
-          controller.signal
-        );
-
-        if (controller.signal.aborted || stoppedManuallyRef.current) return;
-
-        if (!finished && streamError) {
-          setStreamingMessageId(null);
-          if (!receivedAnyText) {
-            setMessages((prev) => prev.filter((m) => m.id !== streamId));
-            await appendNonStreamFallback();
-          } else {
-            throw streamError;
-          }
-        } else if (!finished) {
-          setStreamingMessageId(null);
-        }
-      } else {
-        await appendNonStreamFallback();
-      }
-    } catch (err: unknown) {
-      if (stoppedManuallyRef.current) return;
-      const message = err instanceof Error ? err.message : 'Scopilot request failed.';
-      toast.error(message);
-      setStreamingMessageId(null);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `e-${Date.now()}`,
-          role: 'assistant',
-          content: `Could not complete request: ${message}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-      ]);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  const handleProposalUpdated = useCallback(
-    (targetMessageId: string, updated: CopilotActionProposal) => {
-      setMessages((prev) =>
-        prev.map((m) => {
-          if (m.id !== targetMessageId && m.response?.messageId !== targetMessageId) {
-            return m;
-          }
-          if (!m.response) return m;
-          return {
-            ...m,
-            response: {
-              ...m.response,
-              proposedAction: updated,
-              proposedActions:
-                m.response.proposedActions && m.response.proposedActions.length === 1
-                  ? [updated]
-                  : m.response.proposedActions,
-            },
-          };
-        })
-      );
-    },
-    []
-  );
-
-  const handleBatchUpdated = useCallback(
-    (targetMessageId: string, updated: CopilotActionProposal[]) => {
-      setMessages((prev) =>
-        prev.map((m) => {
-          if (m.id !== targetMessageId && m.response?.messageId !== targetMessageId) {
-            return m;
-          }
-          if (!m.response) return m;
-          return {
-            ...m,
-            response: {
-              ...m.response,
-              proposedActions: updated,
-              proposedAction: updated.length === 1 ? updated[0] : m.response.proposedAction,
-            },
-          };
-        })
-      );
-    },
-    []
-  );
-
-  const handleServerExport = useCallback(
-    async (msg: CopilotMessage, format: 'md' | 'json') => {
-      try {
-        await apiClient.exportCopilotServerReport({
-          title: msg.response?.reportTitle || 'Scopilot Report',
-          content: msg.response?.reply ?? msg.content,
-          format,
-          conversationId: conversationId ?? msg.response?.conversationId ?? undefined,
-        });
-        toast.success(`Server report (.${format}) downloaded.`);
-      } catch (err: unknown) {
-        toast.error(err instanceof Error ? err.message : 'Server report export failed.');
-      }
-    },
-    [conversationId]
-  );
-
-  const handleTypingProgress = useCallback(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'auto' });
-  }, []);
-
-  // Auto-dispatch next queued prompt when open, idle, and queue is not paused
-  useEffect(() => {
-    if (!open || loading || queuePaused || promptQueue.length === 0) return;
-    const [next, ...rest] = promptQueue;
-    setPromptQueue(rest);
-    void sendPrompt(next.content, next.attachment);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, loading, queuePaused, promptQueue]);
+  }, [open, settingsOpen, showSlashMenu, setSlashDismissed, onClose]);
 
   if (!open) return null;
 
@@ -597,17 +221,7 @@ export function GlobalAiCopilot({
             {messages.length > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  streamAbortRef.current?.abort();
-                  streamAbortRef.current = null;
-                  stoppedManuallyRef.current = false;
-                  setStreamingMessageId(null);
-                  setLoading(false);
-                  setPromptQueue([]);
-                  setQueuePaused(false);
-                  setMessages([]);
-                  setConversationId(null);
-                }}
+                onClick={() => resetChat()}
                 title="Start new conversation"
                 className="p-1.5 rounded-sm text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)] transition-colors"
               >
@@ -737,7 +351,7 @@ export function GlobalAiCopilot({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setQueuePaused((p) => !p)}
+                    onClick={toggleQueuePaused}
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--rule)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] text-[10.5px] font-medium text-[var(--ink)] transition-colors"
                   >
                     {queuePaused ? (
@@ -754,7 +368,7 @@ export function GlobalAiCopilot({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPromptQueue([])}
+                    onClick={clearQueue}
                     className="px-1.5 py-0.5 rounded text-[10.5px] text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)] transition-colors"
                   >
                     Clear
@@ -782,13 +396,7 @@ export function GlobalAiCopilot({
                     {idx > 0 && (
                       <button
                         type="button"
-                        onClick={() =>
-                          setPromptQueue((prev) => {
-                            const copy = [...prev];
-                            [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                            return copy;
-                          })
-                        }
+                        onClick={() => moveQueuedPromptUp(idx)}
                         title="Move up"
                         aria-label="Move queued prompt up"
                         className="p-0.5 rounded text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--surface-hover)]"
@@ -798,9 +406,7 @@ export function GlobalAiCopilot({
                     )}
                     <button
                       type="button"
-                      onClick={() =>
-                        setPromptQueue((prev) => prev.filter((q) => q.id !== item.id))
-                      }
+                      onClick={() => removeQueuedPrompt(item.id)}
                       title="Remove from queue"
                       aria-label="Remove queued prompt"
                       className="p-0.5 rounded text-[var(--ink-muted)] hover:text-rose-500 hover:bg-[var(--surface-hover)]"
@@ -820,7 +426,7 @@ export function GlobalAiCopilot({
               </span>
               <button
                 type="button"
-                onClick={() => setAttachment(null)}
+                onClick={clearAttachment}
                 aria-label="Remove attachment"
                 className="p-0.5 hover:opacity-75"
               >
@@ -855,14 +461,7 @@ export function GlobalAiCopilot({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setSlashDismissed(false);
-                setSlashActiveIndex(0);
-                if (!isSlashCommandQuery(prompt)) {
-                  setPrompt('/');
-                }
-                textareaRef.current?.focus();
-              }}
+              onClick={openSlashMenu}
               title="Insert slash command (/)"
               aria-label="Insert slash command"
               aria-expanded={showSlashMenu}
@@ -875,45 +474,8 @@ export function GlobalAiCopilot({
               ref={textareaRef}
               rows={1}
               value={prompt}
-              onChange={(e) => {
-                setPrompt(e.target.value);
-                setSlashDismissed(false);
-              }}
-              onKeyDown={(e) => {
-                if (showSlashMenu) {
-                  if (e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    setSlashActiveIndex((prev) => (prev + 1) % slashCommands.length);
-                    return;
-                  }
-                  if (e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    setSlashActiveIndex(
-                      (prev) => (prev - 1 + slashCommands.length) % slashCommands.length
-                    );
-                    return;
-                  }
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setSlashDismissed(true);
-                    return;
-                  }
-                  if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-                    e.preventDefault();
-                    const chosen =
-                      slashCommands[Math.min(slashActiveIndex, slashCommands.length - 1)];
-                    if (chosen) {
-                      handleSelectSlashCommand(chosen);
-                    }
-                    return;
-                  }
-                }
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendPrompt();
-                }
-              }}
+              onChange={(e) => handlePromptChange(e.target.value)}
+              onKeyDown={handleComposerKeyDown}
               role="combobox"
               aria-autocomplete="list"
               aria-expanded={showSlashMenu}

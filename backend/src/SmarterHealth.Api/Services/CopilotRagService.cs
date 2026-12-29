@@ -9,8 +9,9 @@ using SmarterHealth.Domain.Enums;
 namespace SmarterHealth.Api.Services;
 
 /// <summary>
-/// Query-aware Smart RAG and cross-chat memory helper for Scopilot.
-/// Instantiated per-request inside <c>CopilotController</c> so no extra DI registration is required.
+/// Query-aware weighted lexical SQL retrieval and cross-chat memory helper for Scopilot.
+/// Uses exact identifier matching and weighted lexical token scoring over EF Core / Dapper SQL slices
+/// (no embeddings or vector index). Registered as scoped via <c>AddCopilotServices()</c>.
 /// </summary>
 public sealed partial class CopilotRagService(
     IApplicationReadDbContext readDb,
@@ -25,6 +26,10 @@ public sealed partial class CopilotRagService(
     private const int MaxCandidateFetch = 200;
     private const int MaxActiveMemories = 15;
     private const int MaxMemoryContentLength = 500;
+    private const int MinSearchTermLength = 2;
+
+    private static readonly char[] SearchTermTrimChars =
+        ['#', '-', '_', '*', '`', '~', '<', '>', '/', '\\', '[', ']', '{', '}', '|'];
 
     private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -36,7 +41,9 @@ public sealed partial class CopilotRagService(
         "over", "under", "again", "then", "than", "also", "just", "only", "very",
         "much", "many", "more", "most", "out", "off", "now", "here", "there", "me",
         "you", "them", "they", "him", "she", "need", "want", "like", "know", "make",
-        "does", "did", "doing", "been", "being", "each", "both", "few", "own", "same"
+        "does", "did", "doing", "been", "being", "each", "both", "few", "own", "same",
+        "is", "to", "of", "in", "on", "at", "by", "as", "or", "an", "be", "do",
+        "if", "it", "we", "he", "my", "us", "am"
     };
 
     /// <summary>Parsed intent, output flags, exact record identifiers, and search terms extracted from a user prompt.</summary>
@@ -58,10 +65,10 @@ public sealed partial class CopilotRagService(
         IReadOnlyList<int> LeaveIds,
         IReadOnlyList<string> SearchTerms);
 
-    /// <summary>RAG source citation item.</summary>
+    /// <summary>Source citation item for retrieved SQL context.</summary>
     public sealed record RagSourceItem(string Kind, string Label, int Count);
 
-    /// <summary>RAG chart specification.</summary>
+    /// <summary>Chart specification derived from SQL retrieval context.</summary>
     public sealed record RagChartItem(
         string Title,
         string Type,
@@ -70,19 +77,19 @@ public sealed partial class CopilotRagService(
         IReadOnlyList<double> Values,
         string? Unit);
 
-    /// <summary>RAG tabular dataset.</summary>
+    /// <summary>Tabular dataset derived from SQL retrieval context.</summary>
     public sealed record RagTableItem(
         string Title,
         IReadOnlyList<string> Columns,
         IReadOnlyList<IReadOnlyList<string>> Rows);
 
-    /// <summary>RAG slide outline.</summary>
+    /// <summary>Slide outline derived from SQL retrieval context.</summary>
     public sealed record RagSlideItem(
         string Title,
         IReadOnlyList<string> Bullets,
         string? Note);
 
-    /// <summary>Assembled RAG context bundle and fallback visual artifacts.</summary>
+    /// <summary>Assembled weighted lexical SQL retrieval context bundle and fallback visual artifacts.</summary>
     public sealed record RagBundle(
         string ContextText,
         List<RagSourceItem> Sources,
@@ -109,7 +116,7 @@ public sealed partial class CopilotRagService(
     [GeneratedRegex(@"\b(patient|patients|preauth|pre-auth|pre\s+auth|authorization|prior\s+auth|mrn|employee|employees|staff|user|users|account|accounts|login|leave|leaves|attendance|payroll|salary|salaries|record|records|profile|status|queue|request|shift|dataset|table|csv|json|xlsx|excel|pdf|spreadsheet|format|pptx|deck|report|database|db|all\s+data|my\s+records|phone|mobile|email|address|name|dob|birth|gender|allergy|allergies|blood|insurance|policy|provider|contact|emergency|department|dept|role|title|pay)\b", RegexOptions.IgnoreCase)]
     private static partial Regex ActionTargetRegex();
 
-    /// <summary>Classifies user intent, detects exact database IDs, and determines whether SQL RAG scans are required.</summary>
+    /// <summary>Classifies user intent, detects exact database IDs, and determines whether SQL retrieval scans are required.</summary>
     public CopilotQueryPlan ClassifyQuery(string prompt)
     {
         var trimmed = (prompt ?? string.Empty).Trim();
@@ -332,7 +339,7 @@ public sealed partial class CopilotRagService(
         return memory.Content;
     }
 
-    /// <summary>Builds a role-scoped, query-aware RAG context bundle from SQL Server (EF + Dapper).</summary>
+    /// <summary>Builds a role-scoped, query-aware context bundle via weighted lexical SQL retrieval (EF Core + Dapper).</summary>
     public async Task<RagBundle> BuildRagBundleAsync(
         string prompt,
         string role,
@@ -342,7 +349,7 @@ public sealed partial class CopilotRagService(
         if (plan.IsCasual)
         {
             return new RagBundle(
-                "Casual conversational message — SQL RAG scan skipped.",
+                "Casual conversational message — SQL retrieval scan skipped.",
                 [],
                 [],
                 null,
@@ -548,7 +555,7 @@ public sealed partial class CopilotRagService(
             {
                 if (isAdmin || isDoctor)
                 {
-                    sb.AppendLine($"- ID:{pa.PreAuthId} | {pa.ReferenceNumber} | {pa.Patient.FirstName} {pa.Patient.LastName} ({pa.Patient.MRN}) | {pa.ProcedureCode} ({pa.ProcedureDescription}) | Dx: {pa.DiagnosisCode} ({pa.DiagnosisDescription}) | Payer: {pa.InsuranceProvider} | Urgency: {pa.UrgencyLevel} | Status: {pa.Status} | ServiceDate: {pa.RequestedServiceDate:yyyy-MM-dd} | EstCost: {pa.EstimatedCost?.ToString("0.00") ?? "N/A"} | AuthCode: {pa.PayerAuthorizationCode ?? "N/A"}");
+                    sb.AppendLine($"- ID:{pa.PreAuthId} | {pa.ReferenceNumber} | {pa.Patient.FirstName} {pa.Patient.LastName} ({pa.Patient.MRN}) | {pa.ProcedureCode} ({pa.ProcedureDescription}) | Dx: {pa.DiagnosisCode} ({pa.DiagnosisDescription}) | Payer: {pa.InsuranceProvider} | Urgency: {pa.UrgencyLevel} | Status: {pa.Status} | ServiceDate: {pa.RequestedServiceDate:yyyy-MM-dd} | EstCost: {(pa.EstimatedCost.HasValue ? $"₹{pa.EstimatedCost.Value:0.00}" : "N/A")} | AuthCode: {pa.PayerAuthorizationCode ?? "N/A"}");
                 }
                 else
                 {
@@ -601,8 +608,8 @@ public sealed partial class CopilotRagService(
 
             var deptTotals = employees
                 .GroupBy(e => e.DepartmentName)
-                .Select(g => new { Dept = g.Key, Count = g.Count(), GrossUsd = g.Sum(x => x.MonthlyGross) })
-                .OrderByDescending(x => x.GrossUsd)
+                .Select(g => new { Dept = g.Key, Count = g.Count(), GrossInr = g.Sum(x => x.MonthlyGross) })
+                .OrderByDescending(x => x.GrossInr)
                 .ToList();
 
             var shiftCounts = employees
@@ -617,18 +624,18 @@ public sealed partial class CopilotRagService(
 
             sb.AppendLine();
             sb.AppendLine($"ACTIVE SYSTEM USERS: {staffUserCount}");
-            sb.AppendLine($"HRMS ACTIVE STAFF: {employees.Count}, TOTAL MONTHLY GROSS: ${totalMonthlyPayroll:N0}");
+            sb.AppendLine($"HRMS ACTIVE STAFF: {employees.Count}, TOTAL MONTHLY GROSS: ₹{totalMonthlyPayroll:N0}");
             sb.AppendLine("SHIFTS: " + string.Join(", ", shiftCounts.Select(s => $"{s.Shift}: {s.Count}")));
-            sb.AppendLine("DEPARTMENT PAYROLL (USD):");
+            sb.AppendLine("DEPARTMENT PAYROLL (INR):");
             foreach (var d in deptTotals)
             {
-                sb.AppendLine($"- {d.Dept}: {d.Count} staff | ${d.GrossUsd:N0}/mo");
+                sb.AppendLine($"- {d.Dept}: {d.Count} staff | ₹{d.GrossInr:N0}/mo");
             }
 
             sb.AppendLine($"MATCHED / ACTIVE EMPLOYEES (showing {matchedEmployees.Count} of {employees.Count}):");
             foreach (var e in matchedEmployees)
             {
-                sb.AppendLine($"- EmpID:{e.EmployeeId} | {e.EmployeeCode} | {e.FullName} | {e.DepartmentName} | {e.RoleTitle} | {e.ShiftType} | ${e.MonthlyGross:N0}/mo");
+                sb.AppendLine($"- EmpID:{e.EmployeeId} | {e.EmployeeCode} | {e.FullName} | {e.DepartmentName} | {e.RoleTitle} | {e.ShiftType} | ₹{e.MonthlyGross:N0}/mo");
             }
 
             if (leaves.Count > 0)
@@ -677,23 +684,23 @@ public sealed partial class CopilotRagService(
             if (deptTotals.Count > 0)
             {
                 charts.Add(new RagChartItem(
-                    "Monthly Payroll by Department ($)",
+                    "Monthly Payroll by Department (₹)",
                     "bar",
                     "Active HRMS staff gross salary",
                     deptTotals.Select(d => d.Dept).ToList(),
-                    deptTotals.Select(d => (double)d.GrossUsd).ToList(),
-                    "USD"));
+                    deptTotals.Select(d => (double)d.GrossInr).ToList(),
+                    "INR"));
             }
 
             if (employees.Count > 0 && plan.PrimaryIntent == "hrms")
             {
                 defaultTable = new RagTableItem(
                     "HRMS Department Payroll Summary",
-                    ["Department", "Headcount", "Monthly Gross (USD)"],
-                    deptTotals.Select(d => (IReadOnlyList<string>)[d.Dept, d.Count.ToString(), $"${d.GrossUsd:N0}"]).ToList());
+                    ["Department", "Headcount", "Monthly Gross (INR)"],
+                    deptTotals.Select(d => (IReadOnlyList<string>)[d.Dept, d.Count.ToString(), $"₹{d.GrossInr:N0}"]).ToList());
             }
 
-            summaryParts.Add($"HRMS has {employees.Count} active staff (${totalMonthlyPayroll:N0}/mo gross) and {leaves.Count(l => l.Status == "Pending")} pending leave request(s).");
+            summaryParts.Add($"HRMS has {employees.Count} active staff (₹{totalMonthlyPayroll:N0}/mo gross) and {leaves.Count(l => l.Status == "Pending")} pending leave request(s).");
         }
 
         if (summaryParts.Count == 0)
@@ -801,6 +808,108 @@ public sealed partial class CopilotRagService(
             $"Found your chart ({patient.MRN}) and {preAuths.Count} pre-authorization request(s).");
     }
 
+    /// <summary>
+    /// Computes deterministic IDF-lite rarity weights for each search term over the fetched candidate slice.
+    /// Terms appearing in fewer candidates receive a mild boost (range 1.0 to 1.65); terms appearing in
+    /// every candidate remain at weight 1.0.
+    /// </summary>
+    /// <param name="terms">Filtered search terms extracted from the query.</param>
+    /// <param name="candidateDocuments">Combined searchable text for each candidate row in the fetched slice.</param>
+    /// <returns>Case-insensitive map from term to rarity multiplier.</returns>
+    public static Dictionary<string, double> ComputeTermRarityWeights(
+        IReadOnlyList<string> terms,
+        IReadOnlyList<string> candidateDocuments)
+    {
+        var weights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        if (terms.Count == 0)
+        {
+            return weights;
+        }
+
+        var totalDocs = candidateDocuments.Count;
+        if (totalDocs <= 1)
+        {
+            foreach (var t in terms)
+            {
+                weights[t] = 1.0;
+            }
+            return weights;
+        }
+
+        var denom = Math.Log(totalDocs + 1.0);
+        foreach (var term in terms)
+        {
+            var docFreq = 0;
+            for (var i = 0; i < totalDocs; i++)
+            {
+                if (candidateDocuments[i].Contains(term, StringComparison.OrdinalIgnoreCase))
+                {
+                    docFreq++;
+                }
+            }
+
+            var ratio = docFreq == 0
+                ? 1.0
+                : Math.Log((totalDocs + 1.0) / (docFreq + 1.0)) / denom;
+            weights[term] = 1.0 + (0.65 * Math.Clamp(ratio, 0.0, 1.0));
+        }
+
+        return weights;
+    }
+
+    /// <summary>
+    /// Computes a deterministic weighted lexical score for a single field against <paramref name="term"/>.
+    /// Exact field equality scores highest (2.25x for identifiers, 2.0x otherwise), whole-word boundary matches
+    /// outrank plain substrings (1.65x/1.5x vs 1.0x), and the score is scaled by <paramref name="rarityWeight"/>.
+    /// </summary>
+    /// <param name="fieldValue">Candidate field text to inspect.</param>
+    /// <param name="term">Search term to match case-insensitively.</param>
+    /// <param name="baseWeight">Base field importance weight.</param>
+    /// <param name="rarityWeight">Optional IDF-lite rarity multiplier (defaults to 1.0).</param>
+    /// <param name="isIdentifier">True for exact identifier fields (MRN, reference number, code).</param>
+    /// <returns>Weighted lexical score, or 0 when the field does not match.</returns>
+    public static double ComputeTokenScore(
+        string? fieldValue,
+        string term,
+        double baseWeight,
+        double rarityWeight = 1.0,
+        bool isIdentifier = false)
+    {
+        if (string.IsNullOrWhiteSpace(fieldValue) || string.IsNullOrWhiteSpace(term) || baseWeight <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var field = fieldValue.Trim();
+        var needle = term.Trim();
+        if (field.Length == 0 || needle.Length == 0)
+        {
+            return 0.0;
+        }
+
+        var matchMultiplier = 0.0;
+        if (string.Equals(field, needle, StringComparison.OrdinalIgnoreCase))
+        {
+            matchMultiplier = isIdentifier ? 2.25 : 2.0;
+        }
+        else if (ContainsWholeWord(field, needle))
+        {
+            matchMultiplier = isIdentifier ? 1.65 : 1.5;
+        }
+        else if (field.Contains(needle, StringComparison.OrdinalIgnoreCase))
+        {
+            matchMultiplier = 1.0;
+        }
+
+        if (matchMultiplier <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var safeRarity = rarityWeight > 0.0 ? rarityWeight : 1.0;
+        return baseWeight * matchMultiplier * safeRarity;
+    }
+
     private static List<Patient> ScoreAndMergePatients(
         List<Patient> exact,
         List<Patient> candidates,
@@ -818,19 +927,31 @@ public sealed partial class CopilotRagService(
             }
         }
 
-        var ranked = candidates
-            .Where(p => !seen.Contains(p.PatientId))
+        var unseen = candidates.Where(p => !seen.Contains(p.PatientId)).ToList();
+        var rarityWeights = terms.Count > 0 && unseen.Count > 0
+            ? ComputeTermRarityWeights(
+                terms,
+                unseen.Select(p => includeClinical
+                    ? $"{p.MRN} {p.FirstName} {p.LastName} {p.Insurance.PrimaryProvider} {p.Allergies} {p.BloodGroup}"
+                    : $"{p.MRN} {p.FirstName} {p.LastName} {p.Insurance.PrimaryProvider}").ToList())
+            : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+        var ranked = unseen
             .Select(p =>
             {
-                var score = 0;
+                var score = 0.0;
                 foreach (var t in terms)
                 {
-                    if (p.MRN.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 10;
-                    if (p.FirstName.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 5;
-                    if (p.LastName.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 5;
-                    if (p.Insurance.PrimaryProvider?.Contains(t, StringComparison.OrdinalIgnoreCase) == true) score += 3;
-                    if (includeClinical && p.Allergies?.Contains(t, StringComparison.OrdinalIgnoreCase) == true) score += 4;
-                    if (includeClinical && p.BloodGroup?.Contains(t, StringComparison.OrdinalIgnoreCase) == true) score += 3;
+                    var rarity = rarityWeights.GetValueOrDefault(t, 1.0);
+                    score += ComputeTokenScore(p.MRN, t, 10.0, rarity, isIdentifier: true);
+                    score += ComputeTokenScore(p.FirstName, t, 5.0, rarity);
+                    score += ComputeTokenScore(p.LastName, t, 5.0, rarity);
+                    score += ComputeTokenScore(p.Insurance.PrimaryProvider, t, 3.0, rarity);
+                    if (includeClinical)
+                    {
+                        score += ComputeTokenScore(p.Allergies, t, 4.0, rarity);
+                        score += ComputeTokenScore(p.BloodGroup, t, 3.0, rarity);
+                    }
                 }
                 return new { Patient = p, Score = score };
             })
@@ -864,24 +985,32 @@ public sealed partial class CopilotRagService(
             if (seen.Add(pa.PreAuthId)) result.Add(pa);
         }
 
-        var ranked = candidates
-            .Where(pa => !seen.Contains(pa.PreAuthId))
+        var unseen = candidates.Where(pa => !seen.Contains(pa.PreAuthId)).ToList();
+        var rarityWeights = terms.Count > 0 && unseen.Count > 0
+            ? ComputeTermRarityWeights(
+                terms,
+                unseen.Select(pa =>
+                    $"{pa.ReferenceNumber} {pa.Patient.MRN} {pa.Patient.FirstName} {pa.Patient.LastName} {pa.ProcedureCode} {pa.ProcedureDescription} {pa.DiagnosisCode} {pa.DiagnosisDescription} {pa.Status} {pa.UrgencyLevel} {pa.InsuranceProvider}").ToList())
+            : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+        var ranked = unseen
             .Select(pa =>
             {
-                var score = 0;
+                var score = 0.0;
                 foreach (var t in terms)
                 {
-                    if (pa.ReferenceNumber.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 10;
-                    if (pa.Patient.MRN.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 8;
-                    if (pa.Patient.FirstName.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 5;
-                    if (pa.Patient.LastName.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 5;
-                    if (pa.ProcedureCode.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 5;
-                    if (pa.ProcedureDescription.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 3;
-                    if (pa.DiagnosisCode.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 5;
-                    if (pa.DiagnosisDescription.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 3;
-                    if (pa.Status.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 4;
-                    if (pa.UrgencyLevel.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 4;
-                    if (pa.InsuranceProvider.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 3;
+                    var rarity = rarityWeights.GetValueOrDefault(t, 1.0);
+                    score += ComputeTokenScore(pa.ReferenceNumber, t, 10.0, rarity, isIdentifier: true);
+                    score += ComputeTokenScore(pa.Patient.MRN, t, 8.0, rarity, isIdentifier: true);
+                    score += ComputeTokenScore(pa.Patient.FirstName, t, 5.0, rarity);
+                    score += ComputeTokenScore(pa.Patient.LastName, t, 5.0, rarity);
+                    score += ComputeTokenScore(pa.ProcedureCode, t, 5.0, rarity, isIdentifier: true);
+                    score += ComputeTokenScore(pa.ProcedureDescription, t, 3.0, rarity);
+                    score += ComputeTokenScore(pa.DiagnosisCode, t, 5.0, rarity, isIdentifier: true);
+                    score += ComputeTokenScore(pa.DiagnosisDescription, t, 3.0, rarity);
+                    score += ComputeTokenScore(pa.Status, t, 4.0, rarity);
+                    score += ComputeTokenScore(pa.UrgencyLevel, t, 4.0, rarity);
+                    score += ComputeTokenScore(pa.InsuranceProvider, t, 3.0, rarity);
                 }
                 return new { PreAuth = pa, Score = score };
             })
@@ -919,22 +1048,29 @@ public sealed partial class CopilotRagService(
 
         if (terms.Count > 0)
         {
-            var ranked = allEmployees
-                .Where(e => !seen.Contains(e.EmployeeId))
+            var unseen = allEmployees.Where(e => !seen.Contains(e.EmployeeId)).ToList();
+            var rarityWeights = unseen.Count > 0
+                ? ComputeTermRarityWeights(
+                    terms,
+                    unseen.Select(e => $"{e.EmployeeCode} {e.FullName} {e.DepartmentName} {e.RoleTitle} {e.ShiftType}").ToList())
+                : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+            var ranked = unseen
                 .Select(e =>
                 {
-                    var score = 0;
+                    var score = 0.0;
                     foreach (var t in terms)
                     {
-                        if (e.EmployeeCode.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 10;
-                        if (e.FullName.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 6;
-                        if (e.DepartmentName.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 4;
-                        if (e.RoleTitle.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 4;
-                        if (e.ShiftType.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 3;
+                        var rarity = rarityWeights.GetValueOrDefault(t, 1.0);
+                        score += ComputeTokenScore(e.EmployeeCode, t, 10.0, rarity, isIdentifier: true);
+                        score += ComputeTokenScore(e.FullName, t, 6.0, rarity);
+                        score += ComputeTokenScore(e.DepartmentName, t, 4.0, rarity);
+                        score += ComputeTokenScore(e.RoleTitle, t, 4.0, rarity);
+                        score += ComputeTokenScore(e.ShiftType, t, 3.0, rarity);
                     }
                     return new { Emp = e, Score = score };
                 })
-                .Where(x => x.Score > 0)
+                .Where(x => x.Score > 0.0)
                 .OrderByDescending(x => x.Score)
                 .ThenBy(x => x.Emp.EmployeeCode)
                 .Select(x => x.Emp);
@@ -979,22 +1115,29 @@ public sealed partial class CopilotRagService(
 
         if (terms.Count > 0)
         {
-            var ranked = leaves
-                .Where(l => !seen.Contains(l.LeaveRequestId))
+            var unseen = leaves.Where(l => !seen.Contains(l.LeaveRequestId)).ToList();
+            var rarityWeights = unseen.Count > 0
+                ? ComputeTermRarityWeights(
+                    terms,
+                    unseen.Select(l => $"{l.EmployeeCode} {l.EmployeeName} {l.LeaveType} {l.Status} {l.Reason}").ToList())
+                : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+            var ranked = unseen
                 .Select(l =>
                 {
-                    var score = 0;
+                    var score = 0.0;
                     foreach (var t in terms)
                     {
-                        if (l.EmployeeName.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 6;
-                        if (l.EmployeeCode.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 8;
-                        if (l.LeaveType.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 4;
-                        if (l.Status.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 4;
-                        if (l.Reason.Contains(t, StringComparison.OrdinalIgnoreCase)) score += 3;
+                        var rarity = rarityWeights.GetValueOrDefault(t, 1.0);
+                        score += ComputeTokenScore(l.EmployeeName, t, 6.0, rarity);
+                        score += ComputeTokenScore(l.EmployeeCode, t, 8.0, rarity, isIdentifier: true);
+                        score += ComputeTokenScore(l.LeaveType, t, 4.0, rarity);
+                        score += ComputeTokenScore(l.Status, t, 4.0, rarity);
+                        score += ComputeTokenScore(l.Reason, t, 3.0, rarity);
                     }
                     return new { Leave = l, Score = score };
                 })
-                .Where(x => x.Score > 0)
+                .Where(x => x.Score > 0.0)
                 .OrderByDescending(x => x.Score)
                 .Select(x => x.Leave);
 
@@ -1013,6 +1156,33 @@ public sealed partial class CopilotRagService(
 
         return result;
     }
+
+    private static bool ContainsWholeWord(string text, string term)
+    {
+        var searchStart = 0;
+        while (searchStart <= text.Length - term.Length)
+        {
+            var idx = text.IndexOf(term, searchStart, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            var leftOk = idx == 0 || !IsWordChar(text[idx - 1]);
+            var rightIdx = idx + term.Length;
+            var rightOk = rightIdx >= text.Length || !IsWordChar(text[rightIdx]);
+            if (leftOk && rightOk)
+            {
+                return true;
+            }
+
+            searchStart = idx + 1;
+        }
+
+        return false;
+    }
+
+    private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
     private static bool IsCasualGreeting(string lower)
     {
@@ -1059,8 +1229,8 @@ public sealed partial class CopilotRagService(
     private static List<string> ExtractSearchTerms(string prompt) =>
         prompt
             .Split([' ', ',', '.', '?', '!', ':', ';', '\n', '\r', '\t', '(', ')', '"', '\''], StringSplitOptions.RemoveEmptyEntries)
-            .Select(w => w.Trim())
-            .Where(w => w.Length >= 2 && !StopWords.Contains(w))
+            .Select(w => w.Trim().Trim(SearchTermTrimChars))
+            .Where(w => w.Length >= MinSearchTermLength && !StopWords.Contains(w) && w.Any(char.IsLetterOrDigit))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(10)
             .ToList();

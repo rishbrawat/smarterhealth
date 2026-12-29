@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using SmarterHealth.Api.Services.Copilot;
 using SmarterHealth.Domain.Enums;
 
 namespace SmarterHealth.Api.Services;
@@ -149,7 +150,7 @@ public static partial class CopilotActionCatalog
                     ["diagnosisDescription"] = "Diagnosis Description",
                     ["urgencyLevel"] = "Urgency Level",
                     ["requestedServiceDate"] = "Requested Service Date",
-                    ["estimatedCost"] = "Estimated Cost",
+                    ["estimatedCost"] = "Estimated Cost (₹)",
                     ["clinicalNotes"] = "Clinical Notes",
                     ["insuranceProvider"] = "Insurance Provider",
                     ["policyNumber"] = "Policy Number",
@@ -157,7 +158,7 @@ public static partial class CopilotActionCatalog
                     ["requestingPhysician"] = "Requesting Physician",
                     ["facilityName"] = "Facility Name"
                 },
-                "Submit a new insurance pre-authorization. Params: patientId or mrn, procedureCode, procedureDescription, diagnosisCode, diagnosisDescription, urgencyLevel (Routine|Urgent|Emergent), requestedServiceDate (yyyy-MM-dd), optional estimatedCost, clinicalNotes, insuranceProvider, policyNumber, requestingPhysician, facilityName.",
+                "Submit a new insurance pre-authorization. Params: patientId or mrn, procedureCode, procedureDescription, diagnosisCode, diagnosisDescription, urgencyLevel (Routine|Urgent|Emergent), requestedServiceDate (yyyy-MM-dd), optional estimatedCost (numeric INR), clinicalNotes, insuranceProvider, policyNumber, requestingPhysician, facilityName.",
                 "mrn",
                 "patientId"),
 
@@ -281,12 +282,12 @@ public static partial class CopilotActionCatalog
                     ["departmentName"] = "Department",
                     ["roleTitle"] = "Role Title",
                     ["shiftType"] = "Shift Type",
-                    ["monthlyGross"] = "Monthly Gross ($)",
+                    ["monthlyGross"] = "Monthly Gross (₹)",
                     ["email"] = "Email",
                     ["phone"] = "Phone",
                     ["joiningDate"] = "Joining Date"
                 },
-                "Add a new HRMS employee. Params: fullName, departmentName, roleTitle, shiftType (Day|Night), monthlyGross (numeric USD), optional email, phone, joiningDate, employeeCode (auto-assigned if omitted).",
+                "Add a new HRMS employee. Params: fullName, departmentName, roleTitle, shiftType (Day|Night), monthlyGross (numeric INR), optional email, phone, joiningDate, employeeCode (auto-assigned if omitted).",
                 "employeeCode"),
 
             [HrmsEmployeeUpdate] = new(
@@ -303,12 +304,12 @@ public static partial class CopilotActionCatalog
                     ["departmentName"] = "Department",
                     ["roleTitle"] = "Role Title",
                     ["shiftType"] = "Shift Type",
-                    ["monthlyGross"] = "Monthly Gross ($)",
+                    ["monthlyGross"] = "Monthly Gross (₹)",
                     ["email"] = "Email",
                     ["phone"] = "Phone",
                     ["joiningDate"] = "Joining Date"
                 },
-                "Update an existing HRMS employee (unmentioned fields are preserved). Params: employeeCode or employeeId, plus updatable fields (fullName, departmentName, roleTitle, shiftType, monthlyGross).",
+                "Update an existing HRMS employee (unmentioned fields are preserved). Params: employeeCode or employeeId, plus updatable fields (fullName, departmentName, roleTitle, shiftType, monthlyGross in INR).",
                 "employeeCode",
                 "employeeId"),
 
@@ -400,7 +401,7 @@ public static partial class CopilotActionCatalog
                 {
                     ["itemsJson"] = "Employees JSON"
                 },
-                "Create up to 50 HRMS staff records at once. Params: itemsJson (JSON array of objects with fullName, departmentName, roleTitle, shiftType (Day|Night), monthlyGross)."),
+                "Create up to 50 HRMS staff records at once. Params: itemsJson (JSON array of objects with fullName, departmentName, roleTitle, shiftType (Day|Night), monthlyGross in INR)."),
 
             [HrmsAttendanceBulkUpsert] = new(
                 HrmsAttendanceBulkUpsert,
@@ -974,8 +975,8 @@ public static partial class CopilotActionCatalog
             (HrmsAttendanceUpsert, "st") => NormalizeAttendanceStatus(value) ?? value.ToUpperInvariant(),
             (HrmsPayrollUpdateStatus, "status") => NormalizePayrollStatus(value) ?? value.ToLowerInvariant(),
             (HrmsEmployeeCreate or HrmsEmployeeUpdate, "shifttype") => NormalizeShiftType(value),
-            (HrmsEmployeeCreate or HrmsEmployeeUpdate, "monthlygross") => CopilotTools.CleanCurrencyString(value),
-            (PreAuthCreate, "estimatedcost") => CopilotTools.CleanCurrencyString(value),
+            (HrmsEmployeeCreate or HrmsEmployeeUpdate, "monthlygross") => CopilotActionExecutor.StripCurrencyDecorators(CopilotTools.CleanCurrencyString(value)),
+            (PreAuthCreate, "estimatedcost") => CopilotActionExecutor.StripCurrencyDecorators(CopilotTools.CleanCurrencyString(value)),
             (AdminUserRegister, "role") => NormalizeUserRole(value) ?? value,
             (ExportBulk, "dataset") => value.Trim().ToLowerInvariant(),
             (ExportBulk, "format") => value.Trim().ToLowerInvariant() switch

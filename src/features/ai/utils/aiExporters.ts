@@ -1,11 +1,10 @@
 import { jsPDF } from 'jspdf';
 import PptxGenJS from 'pptxgenjs';
 import * as XLSX from 'xlsx';
+import { escapeCsvCell } from '../../../shared/utils/csvExport';
 import type { CopilotResponse } from '../types';
 
 const EXCEL_MAX_CELL_LENGTH = 32767;
-const CSV_FORMULA_PREFIX = /^[=+\-@\t\r]/;
-const PLAIN_NUMBER_PATTERN = /^-?\d+(?:\.\d+)?$/;
 
 function slugify(title: string | null | undefined): string {
   return (
@@ -67,19 +66,6 @@ function uniqueSheetName(raw: string | null | undefined, fallback: string, used:
   }
   used.add(candidate.toLowerCase());
   return candidate;
-}
-
-function escapeCsvCell(value: unknown): string {
-  if (value === null || value === undefined) return '';
-  let text = String(value);
-  if (
-    typeof value !== 'number' &&
-    CSV_FORMULA_PREFIX.test(text) &&
-    !PLAIN_NUMBER_PATTERN.test(text.trim())
-  ) {
-    text = `'${text}`;
-  }
-  return `"${text.replace(/"/g, '""')}"`;
 }
 
 function maxFinite(values: number[]): number {

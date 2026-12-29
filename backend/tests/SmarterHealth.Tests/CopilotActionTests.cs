@@ -1,11 +1,107 @@
 using System.Text.Json;
 using SmarterHealth.Api.Services;
+using SmarterHealth.Api.Services.Copilot;
+using SmarterHealth.Application.Abstractions.Hrms;
 using SmarterHealth.Domain.Enums;
 
 namespace SmarterHealth.Tests;
 
 public sealed class CopilotActionTests
 {
+    private sealed class FakeHrmsEmployeeRepository : IHrmsEmployeeRepository
+    {
+        public Dictionary<string, HrmsEmployeeDto> ByCode { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<(string FullName, string Dept, string Role, string Shift, decimal Gross)> CreateCalls { get; } = [];
+        public List<IReadOnlyList<HrmsEmployeeWriteItem>> BulkCreateCalls { get; } = [];
+        public List<(int Id, string FullName, string Dept, string Role, string Shift, decimal Gross)> UpdateCalls { get; } = [];
+
+        public Task<IReadOnlyList<HrmsEmployeeDto>> GetActiveEmployeesAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<HrmsEmployeeDto>>(ByCode.Values.ToList());
+
+        public Task<HrmsEmployeeDto?> GetEmployeeByIdAsync(int employeeId, CancellationToken ct = default) =>
+            Task.FromResult(ByCode.Values.FirstOrDefault(e => e.EmployeeId == employeeId));
+
+        public Task<HrmsEmployeeDto?> GetEmployeeByCodeAsync(string employeeCode, CancellationToken ct = default) =>
+            Task.FromResult(ByCode.GetValueOrDefault(employeeCode));
+
+        public Task<IReadOnlyList<HrmsEmployeeDto>> GetEmployeesByCodesAsync(IEnumerable<string> employeeCodes, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<HrmsEmployeeDto>>(
+                employeeCodes.Where(c => ByCode.ContainsKey(c)).Select(c => ByCode[c]).ToList());
+
+        public Task<HrmsEmployeeDto> CreateEmployeeAsync(
+            string fullName, string deptName, string roleTitle, string shiftType, decimal monthlyGross,
+            Guid? userId = null, CancellationToken ct = default)
+        {
+            CreateCalls.Add((fullName, deptName, roleTitle, shiftType, monthlyGross));
+            var dto = new HrmsEmployeeDto(
+                EmployeeId: 100 + CreateCalls.Count,
+                EmployeeCode: $"E{100 + CreateCalls.Count}",
+                FullName: fullName,
+                DepartmentId: 1,
+                DepartmentName: deptName,
+                RoleTitle: roleTitle,
+                ShiftType: shiftType,
+                MonthlyGross: monthlyGross,
+                UserId: userId,
+                IsActive: true,
+                CreatedAt: DateTime.UtcNow);
+            ByCode[dto.EmployeeCode] = dto;
+            return Task.FromResult(dto);
+        }
+
+        public Task<IReadOnlyList<HrmsEmployeeDto>> BulkCreateEmployeesAsync(
+            IReadOnlyList<HrmsEmployeeWriteItem> items, CancellationToken ct = default)
+        {
+            BulkCreateCalls.Add(items);
+            var created = items.Select((item, idx) => new HrmsEmployeeDto(
+                EmployeeId: 200 + idx,
+                EmployeeCode: $"E{200 + idx}",
+                FullName: item.FullName,
+                DepartmentId: 1,
+                DepartmentName: item.DeptName,
+                RoleTitle: item.RoleTitle,
+                ShiftType: item.ShiftType,
+                MonthlyGross: item.MonthlyGross,
+                UserId: item.UserId,
+                IsActive: true,
+                CreatedAt: DateTime.UtcNow)).ToList();
+            return Task.FromResult<IReadOnlyList<HrmsEmployeeDto>>(created);
+        }
+
+        public Task<HrmsEmployeeDto?> UpdateEmployeeAsync(
+            int employeeId, string fullName, string deptName, string roleTitle, string shiftType, decimal monthlyGross,
+            CancellationToken ct = default)
+        {
+            UpdateCalls.Add((employeeId, fullName, deptName, roleTitle, shiftType, monthlyGross));
+            var existing = ByCode.Values.FirstOrDefault(e => e.EmployeeId == employeeId);
+            if (existing is null) return Task.FromResult<HrmsEmployeeDto?>(null);
+            var updated = existing with
+            {
+                FullName = fullName,
+                DepartmentName = deptName,
+                RoleTitle = roleTitle,
+                ShiftType = shiftType,
+                MonthlyGross = monthlyGross
+            };
+            ByCode[existing.EmployeeCode] = updated;
+            return Task.FromResult<HrmsEmployeeDto?>(updated);
+        }
+
+        public Task SyncMissingStaffUsersAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task EnsureStaffEmployeeForUserAsync(Guid userId, string fullName, string roleName, string? department, CancellationToken ct = default) =>
+            Task.CompletedTask;
+    }
+
+    private static CopilotActionExecutor CreateExecutor(FakeHrmsEmployeeRepository employees) =>
+        new(
+            sender: null!,
+            readDb: null!,
+            hrmsEmployees: employees,
+            hrmsLeaves: null!,
+            hrmsAttendance: null!,
+            hrmsPayroll: null!);
+
     private static CopilotActionProposalDto MakeProposal(
         string actionType,
         Dictionary<string, string> parameters,
@@ -150,5 +246,253 @@ public sealed class CopilotActionTests
         Assert.NotNull(proposal);
         Assert.Equal("hrms_payroll", proposal!.Parameters["dataset"]);
         Assert.Equal("pdf", proposal.Parameters["format"]);
+    }
+
+    [Theory]
+    [InlineData("₹1,50,000", "150000", 150000)]
+    [InlineData("INR 85,500.50", "85500.50", 85500.50)]
+    [InlineData("Rs. 1,25,000", "125000", 125000)]
+    [InlineData("Rs 65000", "65000", 65000)]
+    [InlineData("$12,500", "12500", 12500)]
+    [InlineData("  ₹  2,00,000  ", "200000", 200000)]
+    public void CurrencyHelpers_StripDecoratorsAndParseInrFormats(string raw, string expectedStripped, double expectedAmount)
+    {
+        Assert.Equal(expectedStripped, CopilotActionExecutor.StripCurrencyDecorators(raw));
+        Assert.Equal((decimal)expectedAmount, CopilotActionExecutor.ParseCurrencyAmount(raw));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("100cars")]
+    [InlineData("abc")]
+    public void ParseCurrencyAmount_RejectsBlankAndMalformedStrings(string? raw)
+    {
+        Assert.Null(CopilotActionExecutor.ParseCurrencyAmount(raw));
+    }
+
+    [Fact]
+    public async Task ExecuteCreateEmployee_EnforcesMaxAllowedMonthlyGrossInrCap()
+    {
+        Assert.Equal(2_000_000m, CopilotActionExecutor.MaxAllowedMonthlyGrossInr);
+
+        var repo = new FakeHrmsEmployeeRepository();
+        var executor = CreateExecutor(repo);
+
+        var allowed = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeCreate, new Dictionary<string, string>
+            {
+                ["fullName"] = "Dr. Ananya Sen",
+                ["departmentName"] = "Cardiology",
+                ["roleTitle"] = "Senior Surgeon",
+                ["shiftType"] = "Day",
+                ["monthlyGross"] = "₹18,50,000"
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.True(allowed.Success);
+        Assert.Single(repo.CreateCalls);
+        Assert.Equal(1_850_000m, repo.CreateCalls[0].Gross);
+
+        var overCap = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeCreate, new Dictionary<string, string>
+            {
+                ["fullName"] = "Director X",
+                ["departmentName"] = "Executive",
+                ["roleTitle"] = "Director",
+                ["shiftType"] = "Day",
+                ["monthlyGross"] = "INR 25,00,000"
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.False(overCap.Success);
+        Assert.Contains("₹", overCap.Message);
+        Assert.Contains($"{2_000_000m:N0}", overCap.Message);
+        Assert.Single(repo.CreateCalls);
+
+        var overCeiling = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeCreate, new Dictionary<string, string>
+            {
+                ["fullName"] = "Over Ceiling",
+                ["departmentName"] = "Admin",
+                ["roleTitle"] = "Staff",
+                ["shiftType"] = "Day",
+                ["monthlyGross"] = "Rs. 1,20,00,000"
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.False(overCeiling.Success);
+        Assert.Contains("₹", overCeiling.Message);
+        Assert.Contains($"{10_000_000m:N0}", overCeiling.Message);
+        Assert.Single(repo.CreateCalls);
+    }
+
+    [Fact]
+    public async Task ExecuteBulkCreateEmployees_ParsesInrAndBlocksRowsAboveCap()
+    {
+        var repo = new FakeHrmsEmployeeRepository();
+        var executor = CreateExecutor(repo);
+
+        var blockedJson = """
+            [
+              {"fullName":"Valid Nurse","departmentName":"ICU","roleTitle":"Nurse","shiftType":"Day","monthlyGross":"Rs. 1,20,000"},
+              {"fullName":"Too Expensive","departmentName":"Admin","roleTitle":"Exec","shiftType":"Day","monthlyGross":"₹25,00,000"}
+            ]
+            """;
+        var blocked = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeBulkCreate, new Dictionary<string, string>
+            {
+                ["itemsJson"] = blockedJson
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.False(blocked.Success);
+        Assert.Contains("₹", blocked.Message);
+        Assert.Contains($"{2_000_000m:N0}", blocked.Message);
+        Assert.Empty(repo.BulkCreateCalls);
+
+        var validJson = """
+            [
+              {"fullName":"Valid Nurse","departmentName":"ICU","roleTitle":"Nurse","shiftType":"Day","monthlyGross":"Rs. 1,20,000"},
+              {"fullName":"Lab Tech","departmentName":"Pathology","roleTitle":"Technician","shiftType":"Night","monthlyGross":"INR 95,000"}
+            ]
+            """;
+        var ok = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeBulkCreate, new Dictionary<string, string>
+            {
+                ["itemsJson"] = validJson
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.True(ok.Success);
+        Assert.Single(repo.BulkCreateCalls);
+        Assert.Equal(new[] { 120_000m, 95_000m }, repo.BulkCreateCalls[0].Select(i => i.MonthlyGross));
+    }
+
+    [Theory]
+    [InlineData("₹1,20,000", 120_000)]
+    [InlineData("₹75,000", 75_000)]
+    [InlineData("Rs. 1", 1)]
+    public async Task ExecuteUpdateEmployee_BlocksBothSalaryIncreasesAndDecreases(string newSalary, int expectedNewAmount)
+    {
+        var repo = new FakeHrmsEmployeeRepository();
+        repo.ByCode["E101"] = new HrmsEmployeeDto(
+            EmployeeId: 1,
+            EmployeeCode: "E101",
+            FullName: "Priya Nair",
+            DepartmentId: 2,
+            DepartmentName: "Nursing",
+            RoleTitle: "Charge Nurse",
+            ShiftType: "Day",
+            MonthlyGross: 100_000m,
+            UserId: null,
+            IsActive: true,
+            CreatedAt: DateTime.UtcNow);
+
+        var executor = CreateExecutor(repo);
+
+        var outcome = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeUpdate, new Dictionary<string, string>
+            {
+                ["employeeCode"] = "E101",
+                ["monthlyGross"] = newSalary
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.Contains("Salary safety blocked this change", outcome.Message);
+        Assert.Contains($"₹{100_000m:N0}", outcome.Message);
+        Assert.Contains($"₹{expectedNewAmount:N0}", outcome.Message);
+        Assert.Empty(repo.UpdateCalls);
+    }
+
+    [Fact]
+    public async Task ExecuteUpdateEmployee_AllowsNonSalaryUpdatesWhenGrossIsOmittedOrUnchanged()
+    {
+        var repo = new FakeHrmsEmployeeRepository();
+        repo.ByCode["E101"] = new HrmsEmployeeDto(
+            EmployeeId: 1,
+            EmployeeCode: "E101",
+            FullName: "Priya Nair",
+            DepartmentId: 2,
+            DepartmentName: "Nursing",
+            RoleTitle: "Charge Nurse",
+            ShiftType: "Day",
+            MonthlyGross: 100_000m,
+            UserId: null,
+            IsActive: true,
+            CreatedAt: DateTime.UtcNow);
+
+        var executor = CreateExecutor(repo);
+
+        var omittedGross = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeUpdate, new Dictionary<string, string>
+            {
+                ["employeeCode"] = "E101",
+                ["shiftType"] = "Night",
+                ["departmentName"] = "ICU"
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.True(omittedGross.Success);
+        Assert.Single(repo.UpdateCalls);
+        Assert.Equal("ICU", repo.UpdateCalls[0].Dept);
+        Assert.Equal("Night", repo.UpdateCalls[0].Shift);
+        Assert.Equal(100_000m, repo.UpdateCalls[0].Gross);
+
+        var unchangedGross = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeUpdate, new Dictionary<string, string>
+            {
+                ["employeeCode"] = "E101",
+                ["roleTitle"] = "ICU Lead Nurse",
+                ["monthlyGross"] = "₹1,00,000.00"
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.True(unchangedGross.Success);
+        Assert.Equal(2, repo.UpdateCalls.Count);
+        Assert.Equal("ICU Lead Nurse", repo.UpdateCalls[1].Role);
+        Assert.Equal(100_000m, repo.UpdateCalls[1].Gross);
+    }
+
+    [Theory]
+    [InlineData("₹65,000/mo", "65000")]
+    [InlineData("Rs. 1,25,000/mo", "125000")]
+    [InlineData("INR 80,000", "80000")]
+    public void CopilotTools_TryParseSlashCommand_AddEmployeeStripsInrDecorators(string rawGross, string expectedGross)
+    {
+        var result = CopilotTools.TryParseSlashCommand(
+            $"/add-employee name=\"Asha\" dept=\"ICU\" role=\"Nurse\" shift=\"Day\" gross=\"{rawGross}\"",
+            UserRoles.Admin,
+            writeAccessEnabled: true);
+
+        Assert.NotNull(result);
+        Assert.False(result!.IsError);
+        Assert.Equal(expectedGross, result.ProposedAction!.Parameters["monthlyGross"]);
     }
 }

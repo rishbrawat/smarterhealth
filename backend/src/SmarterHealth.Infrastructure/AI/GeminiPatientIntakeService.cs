@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.Configuration;
 using SmarterHealth.Application.Abstractions;
 using SmarterHealth.Application.Common.DTOs;
 
@@ -11,7 +10,7 @@ namespace SmarterHealth.Infrastructure.AI;
 /// </summary>
 public sealed class GeminiPatientIntakeService(
     IHttpClientFactory httpClientFactory,
-    IConfiguration configuration) : IAiPatientIntakeService
+    IGeminiKeyProvider keyProvider) : IAiPatientIntakeService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -19,14 +18,6 @@ public sealed class GeminiPatientIntakeService(
     };
 
     private static int _keyCursor;
-
-    private static readonly string[] DefaultFallbackModels =
-    [
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite",
-        "gemini-flash-lite-latest",
-        "gemini-3.8-flash"
-    ];
 
     private static readonly TimeSpan PerAttemptTimeout = TimeSpan.FromSeconds(12);
 
@@ -44,10 +35,10 @@ public sealed class GeminiPatientIntakeService(
         string? documentMimeType,
         CancellationToken ct = default)
     {
-        var apiKeys = GetApiKeys();
+        var apiKeys = keyProvider.GetApiKeys();
         if (apiKeys.Count == 0)
         {
-            throw new InvalidOperationException("Gemini:ApiKey / Gemini:ApiKeys is not configured on the server.");
+            throw new InvalidOperationException("Gemini API key is not configured on the server (set Gemini:ApiKeys, GEMINI_API_KEYS, Gemini:ApiKey, or GEMINI_API_KEY).");
         }
 
         var parts = new List<object>();
@@ -91,8 +82,8 @@ public sealed class GeminiPatientIntakeService(
         });
 
         var client = httpClientFactory.CreateClient("GeminiClient");
-        var models = GetModelChain();
-        var startIndex = Math.Abs(Interlocked.Increment(ref _keyCursor));
+        var models = keyProvider.GetModelChain();
+        var startIndex = Interlocked.Increment(ref _keyCursor) & int.MaxValue;
         string? lastError = null;
 
         foreach (var candidateModel in models)
@@ -152,52 +143,6 @@ public sealed class GeminiPatientIntakeService(
         }
 
         throw new InvalidOperationException(lastError ?? "All Gemini fallback models failed.");
-    }
-
-    private IReadOnlyList<string> GetApiKeys()
-    {
-        var keys = new List<string>();
-        var configuredList = configuration.GetSection("Gemini:ApiKeys").Get<string[]>();
-        if (configuredList is { Length: > 0 })
-        {
-            foreach (var key in configuredList)
-            {
-                if (!string.IsNullOrWhiteSpace(key) && !keys.Contains(key.Trim(), StringComparer.Ordinal))
-                {
-                    keys.Add(key.Trim());
-                }
-            }
-        }
-
-        var single = configuration["Gemini:ApiKey"] ?? Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-        if (!string.IsNullOrWhiteSpace(single) && !keys.Contains(single.Trim(), StringComparer.Ordinal))
-        {
-            keys.Add(single.Trim());
-        }
-
-        return keys;
-    }
-
-    private IReadOnlyList<string> GetModelChain()
-    {
-        var chain = new List<string>();
-        var primary = configuration["Gemini:Model"];
-        if (!string.IsNullOrWhiteSpace(primary))
-        {
-            chain.Add(primary.Trim());
-        }
-
-        var configuredFallbacks = configuration.GetSection("Gemini:FallbackModels").Get<string[]>();
-        var fallbacks = configuredFallbacks is { Length: > 0 } ? configuredFallbacks : DefaultFallbackModels;
-        foreach (var model in fallbacks)
-        {
-            if (!string.IsNullOrWhiteSpace(model) && !chain.Contains(model.Trim(), StringComparer.OrdinalIgnoreCase))
-            {
-                chain.Add(model.Trim());
-            }
-        }
-
-        return chain;
     }
 
     private static object BuildResponseSchema()

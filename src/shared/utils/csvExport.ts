@@ -1,12 +1,31 @@
 export interface CsvColumn<T> {
   header: string;
-  value: (row: T) => string | number | null | undefined;
+  value: (row: T) => unknown;
 }
 
 const FORMULA_PREFIX = /^[=+\-@\t\r]/;
 
-function escapeCsvCell(raw: string | number | null | undefined): string {
+/**
+ * Escapes a single CSV cell with formula-injection protection and RFC 4180 quoting.
+ * - `null` / `undefined` and non-finite numbers become `''`.
+ * - Valid `Date` values serialize as ISO-8601 strings; invalid dates become `''`.
+ * - Booleans serialize as `'true'` / `'false'`.
+ * - Finite numbers (including negatives) serialize verbatim to preserve spreadsheet numeric types.
+ * - String values beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` are prefixed with `'`.
+ * - Values containing `"`, `,`, `\r`, or `\n` are wrapped in double quotes with internal quotes doubled.
+ */
+export function escapeCsvCell(raw: unknown): string {
   if (raw === null || raw === undefined) return '';
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? '' : raw.toISOString();
+  }
+  if (typeof raw === 'boolean') {
+    return raw ? 'true' : 'false';
+  }
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? String(raw) : '';
+  }
+
   let text = String(raw);
   if (FORMULA_PREFIX.test(text)) {
     text = `'${text}`;

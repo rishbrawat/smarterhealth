@@ -15,6 +15,7 @@ SmarterHealth is a full-stack healthcare operations and hospital HRMS practice a
 - **Patient Portal (`/patient-portal`):** Self-service view for patients to inspect their registered profile and coverage details.
 - **Admin Users (`/admin/users`):** Administrative oversight of registered user accounts and roles.
 - **HRMS Suite (`/hrms`):** Staff directory, daily attendance tracking, leave request approvals, monthly payroll workflow (draft → locked → approved → paid) with amounts in **INR (`₹`)**, and AI-assisted HRMS helpers.
+- **Scopilot (`/scopilot` & global drawer):** Role-scoped AI operations copilot available as a full workspace at `/scopilot` (accessible to `FrontDesk`, `Admin`, `Doctor`, and `Patient`) and as a slide-out `GlobalAiCopilot` drawer (`Cmd/Ctrl + J`) on other routes. Includes conversation history, persistent memories, slash commands, approval-gated action proposals with audit logging, CSV/report exports, and INR (`₹`) currency alignment across HRMS payroll, employee compensation, and pre-authorization costs (with Scopilot safety guardrails blocking salary modifications).
 
 ## Tech Stack
 
@@ -23,8 +24,8 @@ SmarterHealth is a full-stack healthcare operations and hospital HRMS practice a
 | **Backend** | .NET 10, ASP.NET Core Web API, EF Core 10, MediatR (CQRS), FluentValidation, JWT Auth |
 | **Database** | Microsoft SQL Server |
 | **Frontend** | React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4, React Router 7, React Hook Form + Yup, Lucide Icons, Sonner |
-| **AI** | Google Gemini API (`gemini-2.5-flash` configurable) |
-| **Testing** | xUnit (`backend/tests/SmarterHealth.Tests`) |
+| **AI** | Google Gemini API via unified `IGeminiKeyProvider` (`gemini-3.8-flash` with fallback chain configurable via `Gemini:Model` / `Gemini:FallbackModels`) |
+| **Testing** | xUnit (`backend/tests/SmarterHealth.Tests`) & Node built-in test runner (`src/tests/*.test.mjs`) |
 
 ## Project Structure
 
@@ -34,20 +35,35 @@ smarterhealth/
 │   ├── SmarterHealth.sln
 │   ├── src/
 │   │   ├── SmarterHealth.Domain/          # Entities, value objects, enums, domain events, Result pattern
-│   │   ├── SmarterHealth.Application/     # MediatR commands/queries, validators, DTOs, abstractions
-│   │   ├── SmarterHealth.Infrastructure/  # EF Core persistence, JWT/password security, Gemini AI client
-│   │   └── SmarterHealth.Api/             # REST controllers, DI wiring, middleware, Swagger
+│   │   ├── SmarterHealth.Application/     # MediatR commands/queries, validators, DTOs, abstractions (incl. IGeminiKeyProvider)
+│   │   ├── SmarterHealth.Infrastructure/  # EF Core persistence, DevelopmentDatabaseInitializer, JWT/security, GeminiKeyProvider
+│   │   └── SmarterHealth.Api/             # REST controllers, Scopilot services, rate limiting, Swagger (Dev only)
 │   └── tests/
-│       └── SmarterHealth.Tests/           # xUnit unit tests (HRMS domain & validators)
+│       └── SmarterHealth.Tests/           # xUnit unit tests (HRMS, Scopilot, DI & rate limits, GeminiKeyProvider)
 ├── database/
-│   ├── schema.sql                         # Core healthcare tables
-│   ├── hrms_tables.sql                    # HRMS tables
-│   └── seed.sql                           # Sample seed data
+│   ├── schema.sql                         # Core healthcare tables (run 1st)
+│   ├── hrms_tables.sql                    # HRMS tables (run 2nd)
+│   ├── copilot_tables.sql                 # Scopilot conversations, messages, action audits & memories (run 3rd)
+│   └── seed.sql                           # Optional sample seed data
+├── SECURITY.md                            # Secret hygiene & hardening checklist
 └── src/                                   # React + TypeScript + Vite frontend
     ├── app/                               # App entry, routing, global styles
-    ├── features/                          # auth, dashboard, registration, demographics, preauth, roles, hrms, layout
-    └── shared/                            # API client, routes, theme, UI primitives, types, validation
+    ├── features/                          # auth, dashboard, registration, demographics, preauth, roles, hrms, ai (Scopilot), layout
+    ├── shared/                            # API client, routes, theme, UI primitives, types, validation, CSV utilities
+    └── tests/                             # Node test suite (*.test.mjs)
 ```
+
+## AI Streaming, Retrieval & Rate Limits
+
+- **Honest SSE Streaming Modes:** Plain-Markdown Scopilot turns stream live token deltas from Gemini (`streamMode: "live"`). Structured JSON turns (charts, tables, slides, and action proposals) use chunked replay after completion (`streamMode: "structured"`), and slash/restriction/fallback turns emit deterministic responses.
+- **Weighted Lexical SQL Retrieval:** Scopilot grounds answers using query-aware weighted lexical SQL retrieval (exact/whole-word matching, mild rarity weighting, and stopword filtering) scoped to the signed-in user's role — no embeddings or vector database are used.
+- **INR (`₹`) Currency Alignment:** Employee salaries, HRMS payroll figures, pre-authorization estimates/costs, and exported tables consistently use **INR (`₹`)**. Scopilot parses common currency decorators (`₹`, `INR`, `Rs.`, `Rs`, `$`, commas) while enforcing INR safety caps and blocking salary modifications through Scopilot.
+- **Endpoint Rate Limits:**
+  - Global limiter: **180 req/min** per IP (fixed window)
+  - `auth`: **20 req/min** per IP (fixed window)
+  - `ai-extract`: **15 req/min** per user/IP (sliding window, 3 segments)
+  - `copilot-actions`: **20 req/min** per user ID/IP (sliding window, 2 segments) on `execute`, `execute-batch`, `proposals/cancel`, and `proposals/cancel-batch`
+  - `copilot-export`: **10 req/min** per user ID/IP (sliding window, 2 segments) on `export-report` and `export-bulk`
 
 ## Local Setup
 
@@ -60,36 +76,34 @@ docker run -e "ACCEPT_EULA=Y" -e "MSSQL_SA_PASSWORD=YourStrong!Password" \
   -p 1433:1433 --name sqlserver -d mcr.microsoft.com/mssql/server:2022-latest
 ```
 
-Apply the SQL scripts in `database/` (`schema.sql`, `hrms_tables.sql`, and optionally `seed.sql`) against your `SmarterHealthDB` database if initializing from scratch.
+Apply the SQL scripts in `database/` in order when initializing a database from scratch:
+1. `database/schema.sql`
+2. `database/hrms_tables.sql`
+3. `database/copilot_tables.sql`
+4. `database/seed.sql` (optional sample data)
 
-### 2. Configure App Settings
+In `Development`, the API also runs `DevelopmentDatabaseInitializer.InitializeAsync` on startup to idempotently create core, HRMS, and Scopilot tables.
 
-Configure `backend/src/SmarterHealth.Api/appsettings.json` (or override locally in `appsettings.Development.json`) with the following keys:
+### 2. Configure App Settings & Secrets
 
-```json
-{
-  "ConnectionStrings": {
-    "DefaultConnection": "Server=localhost,1433;Database=SmarterHealthDB;User Id=sa;Password=YourStrong!Password;TrustServerCertificate=True;"
-  },
-  "Jwt": {
-    "Issuer": "SmarterHealth.Api",
-    "Audience": "SmarterHealth.Client",
-    "SigningKey": "REPLACE_WITH_A_LONG_RANDOM_SECRET_KEY",
-    "ExpirationMinutes": 30,
-    "RefreshTokenExpirationDays": 7
-  },
-  "Gemini": {
-    "ApiKey": "YOUR_GEMINI_API_KEY",
-    "Model": "gemini-2.5-flash"
-  },
-  "Cors": {
-    "AllowedOrigins": [
-      "http://localhost:3000",
-      "http://localhost:5173"
-    ]
-  }
-}
+Copy `backend/src/SmarterHealth.Api/appsettings.example.json` (or `appsettings.Development.example.json`) to its gitignored counterpart without real credentials, and store secrets in **`dotnet user-secrets`** or environment variables (see [SECURITY.md](SECURITY.md) for full details).
+
+`<UserSecretsId>` is already configured in `backend/src/SmarterHealth.Api/SmarterHealth.Api.csproj`:
+
+```bash
+cd backend/src/SmarterHealth.Api
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=localhost,1433;Database=SmarterHealthDB;User Id=sa;Password=<STRONG_PASSWORD>;Encrypt=True;TrustServerCertificate=True;"
+dotnet user-secrets set "Jwt:SigningKey" "<RANDOM_SECRET_AT_LEAST_32_CHARS>"
+dotnet user-secrets set "Gemini:ApiKeys:0" "<YOUR_GEMINI_API_KEY>"
 ```
+
+Gemini API keys are resolved across Intake AI, Scopilot, and HRMS AI by **`IGeminiKeyProvider`** (`GeminiKeyProvider`) in priority order (deduplicated):
+1. `Gemini:ApiKeys` array (`Gemini__ApiKeys__0`, `Gemini__ApiKeys__1`, ...)
+2. `GEMINI_API_KEYS` (comma-separated environment variable)
+3. `Gemini:ApiKey`
+4. `GEMINI_API_KEY` (single-key environment variable)
+
+The model fallback chain defaults to `gemini-3.8-flash`, `gemini-3.5-flash-lite`, and `gemini-3.1-flash-lite`, overridable via `Gemini:Model` and `Gemini:FallbackModels`.
 
 ### 3. Run the Backend API
 
@@ -99,7 +113,7 @@ From the repository root:
 dotnet run --project backend/src/SmarterHealth.Api
 ```
 
-The API listens on `http://localhost:14503` (and `https://localhost:14502`) with Swagger UI available at `/swagger` in Development.
+The API listens on `http://localhost:14503` (and `https://localhost:14502`) with Swagger UI available at `/swagger` in Development only.
 
 ### 4. Run the Frontend
 
@@ -113,10 +127,19 @@ npm run dev
 
 Vite serves the app at `http://localhost:5173` by default.
 
-## Running Unit Tests
+## Testing & Verification
 
-Run the xUnit test suite from the repository root:
+Run the .NET xUnit test suite from the repository root:
 
 ```bash
 dotnet test backend/tests/SmarterHealth.Tests/SmarterHealth.Tests.csproj
+```
+
+Run frontend lint checks (TypeScript + custom rules) and the Node test suite from `src/`:
+
+```bash
+cd src
+npm run lint
+npm test
+npm run build
 ```

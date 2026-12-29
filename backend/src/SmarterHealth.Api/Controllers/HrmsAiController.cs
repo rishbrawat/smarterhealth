@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using SmarterHealth.Api.Common;
+using SmarterHealth.Application.Abstractions;
 using SmarterHealth.Domain.Enums;
 
 namespace SmarterHealth.Api.Controllers;
@@ -16,7 +17,7 @@ namespace SmarterHealth.Api.Controllers;
 [Authorize(Roles = UserRoles.Admin)]
 public sealed partial class HrmsAiController(
     IHttpClientFactory httpClientFactory,
-    IConfiguration configuration,
+    IGeminiKeyProvider keyProvider,
     ILogger<HrmsAiController> logger) : ApiControllerBase
 {
     private const int MaxPromptLength = 4000;
@@ -27,6 +28,7 @@ public sealed partial class HrmsAiController(
     private const int MaxRoleLength = 80;
     private const decimal MaxGrossSalary = 10_000_000m;
     private static readonly TimeSpan PerAttemptTimeout = TimeSpan.FromSeconds(12);
+    private static int _keyCursor;
 
     /// <summary>Request payload for HRMS AI Q&amp;A.</summary>
     public sealed record HrmsAiRequest(string Prompt, string Month, string? ContextSummary);
@@ -39,87 +41,76 @@ public sealed partial class HrmsAiController(
     /// <summary>Response payload containing extracted employee drafts.</summary>
     public sealed record ParseStaffTextResponse(IReadOnlyList<ParsedStaffDraft> Employees, bool UsedGemini);
 
-    private static readonly string[] FallbackModels = ["gemini-3.5-flash-lite", "gemini-3.8-flash"];
-
-    private IReadOnlyList<string> GetModelCandidates()
-    {
-        var models = new List<string>();
-        var configured = configuration["Gemini:Model"];
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            models.Add(configured.Trim());
-        }
-
-        foreach (var fallback in FallbackModels)
-        {
-            if (!models.Contains(fallback, StringComparer.OrdinalIgnoreCase))
-            {
-                models.Add(fallback);
-            }
-        }
-
-        return models;
-    }
-
     private async Task<(string? Text, int? LastStatusCode, bool HadException)> PostGenerateContentAsync(
-        string apiKey,
+        IReadOnlyList<string> apiKeys,
         object payload,
         CancellationToken ct)
     {
         var client = httpClientFactory.CreateClient("GeminiClient");
         var payloadJson = JsonSerializer.Serialize(payload);
+        var startIndex = Interlocked.Increment(ref _keyCursor) & int.MaxValue;
         int? lastStatusCode = null;
         var hadException = false;
 
-        foreach (var model in GetModelCandidates())
+        foreach (var model in keyProvider.GetModelChain())
         {
             var url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
-            using var requestMessage = new HttpRequestMessage(HttpMethod.Post, url);
-            requestMessage.Headers.Add("x-goog-api-key", apiKey);
-            requestMessage.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
-            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            attemptCts.CancelAfter(PerAttemptTimeout);
-
-            try
+            for (var k = 0; k < apiKeys.Count; k++)
             {
-                using var response = await client.SendAsync(requestMessage, attemptCts.Token);
-                if (!response.IsSuccessStatusCode)
+                var apiKey = apiKeys[(startIndex + k) % apiKeys.Count];
+                using var requestMessage = new HttpRequestMessage(HttpMethod.Post, url);
+                requestMessage.Headers.Add("x-goog-api-key", apiKey);
+                requestMessage.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attemptCts.CancelAfter(PerAttemptTimeout);
+
+                try
                 {
-                    lastStatusCode = (int)response.StatusCode;
-                    logger.LogWarning("HRMS AI Gemini model {Model} returned HTTP {StatusCode}.", model, lastStatusCode);
-                    if (lastStatusCode is 404 or 408 or 429 or 500 or 502 or 503 or 504)
+                    using var response = await client.SendAsync(requestMessage, attemptCts.Token);
+                    if (!response.IsSuccessStatusCode)
                     {
-                        continue;
+                        lastStatusCode = (int)response.StatusCode;
+                        logger.LogWarning("HRMS AI Gemini model {Model} returned HTTP {StatusCode}.", model, lastStatusCode);
+
+                        if (lastStatusCode is 401 or 403 or 408 or 429 or 500 or 502 or 503 or 504)
+                        {
+                            continue;
+                        }
+
+                        if (lastStatusCode == 404)
+                        {
+                            break;
+                        }
+
+                        return (null, lastStatusCode, false);
                     }
 
-                    return (null, lastStatusCode, false);
+                    using var doc = await JsonDocument.ParseAsync(
+                        await response.Content.ReadAsStreamAsync(attemptCts.Token),
+                        cancellationToken: attemptCts.Token);
+                    var text = doc.RootElement
+                        .GetProperty("candidates")[0]
+                        .GetProperty("content")
+                        .GetProperty("parts")[0]
+                        .GetProperty("text")
+                        .GetString();
+
+                    return (text, (int)response.StatusCode, false);
                 }
-
-                using var doc = await JsonDocument.ParseAsync(
-                    await response.Content.ReadAsStreamAsync(attemptCts.Token),
-                    cancellationToken: attemptCts.Token);
-                var text = doc.RootElement
-                    .GetProperty("candidates")[0]
-                    .GetProperty("content")
-                    .GetProperty("parts")[0]
-                    .GetProperty("text")
-                    .GetString();
-
-                return (text, (int)response.StatusCode, false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (OperationCanceledException)
-            {
-                hadException = true;
-                logger.LogWarning("HRMS AI Gemini model {Model} timed out after {TimeoutSeconds}s.", model, PerAttemptTimeout.TotalSeconds);
-            }
-            catch (Exception ex)
-            {
-                hadException = true;
-                logger.LogWarning(ex, "HRMS AI Gemini model {Model} request failed.", model);
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    hadException = true;
+                    logger.LogWarning("HRMS AI Gemini model {Model} timed out after {TimeoutSeconds}s.", model, PerAttemptTimeout.TotalSeconds);
+                }
+                catch (Exception ex)
+                {
+                    hadException = true;
+                    logger.LogWarning(ex, "HRMS AI Gemini model {Model} request failed.", model);
+                }
             }
         }
 
@@ -155,11 +146,11 @@ public sealed partial class HrmsAiController(
             return BadRequest(new { error = $"ContextSummary must not exceed {MaxContextSummaryLength} characters." });
         }
 
-        var apiKey = configuration["Gemini:ApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey))
+        var apiKeys = keyProvider.GetApiKeys();
+        if (apiKeys.Count == 0)
         {
             return Ok(new HrmsAiResponse(
-                $"HRMS AI (local mode for {normalizedMonth}): {request.ContextSummary ?? "No summary provided."}\n\nTip: Configure Gemini:ApiKey in appsettings to enable full generative reasoning.",
+                $"HRMS AI (local mode for {normalizedMonth}): {request.ContextSummary ?? "No summary provided."}\n\nTip: Configure Gemini:ApiKeys, GEMINI_API_KEYS, or Gemini:ApiKey to enable full generative reasoning.",
                 false));
         }
 
@@ -182,7 +173,7 @@ public sealed partial class HrmsAiController(
             }
         };
 
-        var (text, lastStatusCode, hadException) = await PostGenerateContentAsync(apiKey, payload, ct);
+        var (text, lastStatusCode, hadException) = await PostGenerateContentAsync(apiKeys, payload, ct);
         if (text is not null)
         {
             return Ok(new HrmsAiResponse(text, true));
@@ -225,8 +216,8 @@ public sealed partial class HrmsAiController(
             return BadRequest(new { error = $"RawText must not exceed {MaxRawTextLength} characters." });
         }
 
-        var apiKey = configuration["Gemini:ApiKey"];
-        if (string.IsNullOrWhiteSpace(apiKey))
+        var apiKeys = keyProvider.GetApiKeys();
+        if (apiKeys.Count == 0)
         {
             return Ok(new ParseStaffTextResponse(Array.Empty<ParsedStaffDraft>(), false));
         }
@@ -234,7 +225,7 @@ public sealed partial class HrmsAiController(
         var prompt =
             "Extract all hospital staff/employees from the text below and return ONLY a valid JSON array " +
             "of objects with keys: name (string), dept (one of Medical, Nursing, Pharmacy, Laboratory, Radiology, Admin, Support), " +
-            "role (string), shift (Day or Night), gross (number, monthly salary in USD). " +
+            "role (string), shift (Day or Night), gross (number, monthly salary in INR). " +
             "If shift is missing use Day. If salary is missing use 6500. Do not include markdown fences.\n\n" +
             request.RawText;
 
@@ -252,7 +243,7 @@ public sealed partial class HrmsAiController(
 
         try
         {
-            var (rawText, _, _) = await PostGenerateContentAsync(apiKey, payload, ct);
+            var (rawText, _, _) = await PostGenerateContentAsync(apiKeys, payload, ct);
             if (rawText is null)
             {
                 return Ok(new ParseStaffTextResponse(Array.Empty<ParsedStaffDraft>(), false));

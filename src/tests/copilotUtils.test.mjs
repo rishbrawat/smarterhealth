@@ -18,7 +18,7 @@ import {
   smartTitleCase,
   urgencyInk,
 } from '../shared/utils/formatters.ts';
-import { fetchAllPages } from '../shared/utils/csvExport.ts';
+import { escapeCsvCell, fetchAllPages } from '../shared/utils/csvExport.ts';
 
 describe('slashCommands', () => {
   it('detects in-progress slash command queries', () => {
@@ -133,6 +133,45 @@ describe('fetchAllPages', () => {
   it('returns empty array cleanly when totalPages is 0', async () => {
     const result = await fetchAllPages(async () => ({ items: [], totalPages: 0 }));
     assert.deepEqual(result, []);
+  });
+});
+
+describe('escapeCsvCell', () => {
+  it('handles null, undefined, non-finite numbers, dates, booleans, and finite numbers', () => {
+    assert.equal(escapeCsvCell(null), '');
+    assert.equal(escapeCsvCell(undefined), '');
+    assert.equal(escapeCsvCell(Number.NaN), '');
+    assert.equal(escapeCsvCell(Number.POSITIVE_INFINITY), '');
+    assert.equal(escapeCsvCell(Number.NEGATIVE_INFINITY), '');
+
+    const validDate = new Date('2026-04-15T10:30:00.000Z');
+    assert.equal(escapeCsvCell(validDate), '2026-04-15T10:30:00.000Z');
+    assert.equal(escapeCsvCell(new Date('invalid')), '');
+
+    assert.equal(escapeCsvCell(true), 'true');
+    assert.equal(escapeCsvCell(false), 'false');
+
+    assert.equal(escapeCsvCell(0), '0');
+    assert.equal(escapeCsvCell(42), '42');
+    assert.equal(escapeCsvCell(-123.45), '-123.45');
+  });
+
+  it('neutralizes spreadsheet formula injection prefixes', () => {
+    assert.equal(escapeCsvCell('=SUM(A1:A5)'), "'=SUM(A1:A5)");
+    assert.equal(escapeCsvCell('+1+1'), "'+1+1");
+    assert.equal(escapeCsvCell('-2-2'), "'-2-2");
+    assert.equal(escapeCsvCell('@cmd'), "'@cmd");
+    assert.equal(escapeCsvCell('\tindented'), "'\tindented");
+    assert.equal(escapeCsvCell('\rleading'), '"\'\rleading"');
+  });
+
+  it('applies RFC 4180 quoting for commas, quotes, and newlines', () => {
+    assert.equal(escapeCsvCell('plain value'), 'plain value');
+    assert.equal(escapeCsvCell('₹1,25,000'), '"₹1,25,000"');
+    assert.equal(escapeCsvCell('say "hello"'), '"say ""hello"""');
+    assert.equal(escapeCsvCell('line1\nline2'), '"line1\nline2"');
+    assert.equal(escapeCsvCell('line1\r\nline2'), '"line1\r\nline2"');
+    assert.equal(escapeCsvCell('=1,2"3'), '"\'=1,2""3"');
   });
 });
 

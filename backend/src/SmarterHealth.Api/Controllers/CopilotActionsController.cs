@@ -1,15 +1,14 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using SmarterHealth.Api.Common;
 using SmarterHealth.Api.Services;
 using SmarterHealth.Api.Services.Copilot;
 using SmarterHealth.Application.Abstractions;
-using SmarterHealth.Application.Abstractions.Hrms;
 using SmarterHealth.Application.Common.Behaviors;
 using SmarterHealth.Domain.Entities;
 using SmarterHealth.Domain.Enums;
@@ -23,14 +22,12 @@ namespace SmarterHealth.Api.Controllers;
 [Route("api/ai/copilot")]
 [Authorize]
 public sealed class CopilotActionsController(
-    ISender sender,
     IApplicationReadDbContext readDb,
     IApplicationWriteDbContext writeDb,
-    IHrmsEmployeeRepository hrmsEmployees,
-    IHrmsLeaveRepository hrmsLeaves,
-    IHrmsAttendanceRepository hrmsAttendance,
-    IHrmsPayrollRepository hrmsPayroll,
     ICurrentUserService currentUser,
+    CopilotActionExecutor actionExecutor,
+    CopilotBulkExportService bulkExportService,
+    CopilotProposalStateService proposalState,
     ILogger<CopilotActionsController> logger) : ApiControllerBase
 {
     private const int MaxExportContentLength = 500_000;
@@ -91,17 +88,9 @@ public sealed class CopilotActionsController(
         string? Format = "csv",
         Guid? ConversationId = null);
 
-    private CopilotActionExecutor CreateActionExecutor() =>
-        new(sender, readDb, hrmsEmployees, hrmsLeaves, hrmsAttendance, hrmsPayroll);
-
-    private CopilotBulkExportService CreateBulkExportService() =>
-        new(readDb, hrmsEmployees, hrmsLeaves, hrmsAttendance, hrmsPayroll, currentUser);
-
-    private CopilotProposalStateService CreateProposalStateService() =>
-        new(readDb, writeDb, logger);
-
     /// <summary>Re-validates RBAC/scope and executes a confirmed write-action proposal, always writing an audit record.</summary>
     [HttpPost("execute")]
+    [EnableRateLimiting("copilot-actions")]
     public async Task<ActionResult<CopilotActionExecutionResponse>> Execute(
         [FromBody] ExecuteCopilotActionRequest? request,
         CancellationToken ct)
@@ -189,8 +178,6 @@ public sealed class CopilotActionsController(
                 Message: reason));
         }
 
-        var proposalState = CreateProposalStateService();
-
         // Double-submit guard: block re-execution if the persisted proposal is already Executed or Cancelled
         if (request.MessageId.HasValue)
         {
@@ -220,11 +207,10 @@ public sealed class CopilotActionsController(
             messageId: request.MessageId,
             targetId: TruncateOrNull(sanitized.TargetId, 120));
 
-        var executor = CreateActionExecutor();
         CopilotActionExecutor.ExecutionOutcome outcome;
         try
         {
-            outcome = await executor.DispatchActionAsync(
+            outcome = await actionExecutor.DispatchActionAsync(
                 sanitized,
                 actualRole,
                 effectiveRole,
@@ -293,6 +279,7 @@ public sealed class CopilotActionsController(
 
     /// <summary>Cancels a proposed write action, records a Cancelled audit entry, and updates the persisted message payload.</summary>
     [HttpPost("proposals/cancel")]
+    [EnableRateLimiting("copilot-actions")]
     public async Task<ActionResult<CopilotActionExecutionResponse>> CancelProposal(
         [FromBody] CancelCopilotProposalRequest? request,
         CancellationToken ct)
@@ -314,7 +301,6 @@ public sealed class CopilotActionsController(
         var userId = currentUser.UserId.Value;
         var actualRole = currentUser.Role ?? UserRoles.Patient;
         var effectiveRole = ResolveEffectiveRole(actualRole, request.ScopeRole) ?? actualRole;
-        var proposalState = CreateProposalStateService();
 
         // Prevent cancelling an already executed or cancelled proposal
         if (request.MessageId.HasValue)
@@ -426,6 +412,7 @@ public sealed class CopilotActionsController(
 
     /// <summary>Generates a timestamped Markdown or JSON report download with SHA-256 integrity hash and logs an audit entry.</summary>
     [HttpPost("export-report")]
+    [EnableRateLimiting("copilot-export")]
     public async Task<IActionResult> ExportReport(
         [FromBody] ExportCopilotReportRequest? request,
         CancellationToken ct)
@@ -524,6 +511,7 @@ public sealed class CopilotActionsController(
     /// <c>$step[N].&lt;key&gt;</c> placeholder resolution, and persists audit records for each executed/failed step.
     /// </summary>
     [HttpPost("execute-batch")]
+    [EnableRateLimiting("copilot-actions")]
     public async Task<ActionResult<CopilotActionBatchResultDto>> ExecuteBatch(
         [FromBody] ExecuteCopilotBatchRequest? request,
         CancellationToken ct)
@@ -633,8 +621,6 @@ public sealed class CopilotActionsController(
             sanitizedSteps.Add(sanitized);
         }
 
-        var proposalState = CreateProposalStateService();
-
         // Double-submit guard on persisted batch state
         if (request.MessageId.HasValue)
         {
@@ -652,7 +638,6 @@ public sealed class CopilotActionsController(
             }
         }
 
-        var executor = CreateActionExecutor();
         var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString();
         var stepOutputs = new List<IReadOnlyDictionary<string, string>>(sanitizedSteps.Count);
         var updatedProposals = new List<CopilotActionProposalDto>(sanitizedSteps.Count);
@@ -691,7 +676,7 @@ public sealed class CopilotActionsController(
             CopilotActionExecutor.ExecutionOutcome outcome;
             try
             {
-                outcome = await executor.DispatchActionAsync(resolved, actualRole, effectiveRole, clientIp, ct);
+                outcome = await actionExecutor.DispatchActionAsync(resolved, actualRole, effectiveRole, clientIp, ct);
             }
             catch (ValidationException vex)
             {
@@ -758,6 +743,7 @@ public sealed class CopilotActionsController(
 
     /// <summary>Cancels all steps in a multi-step Scopilot proposal batch and logs Cancelled audit entries.</summary>
     [HttpPost("proposals/cancel-batch")]
+    [EnableRateLimiting("copilot-actions")]
     public async Task<ActionResult<CopilotActionBatchResultDto>> CancelBatch(
         [FromBody] CancelCopilotBatchRequest? request,
         CancellationToken ct)
@@ -781,7 +767,6 @@ public sealed class CopilotActionsController(
         var userId = currentUser.UserId.Value;
         var actualRole = currentUser.Role ?? UserRoles.Patient;
         var effectiveRole = ResolveEffectiveRole(actualRole, request.ScopeRole) ?? actualRole;
-        var proposalState = CreateProposalStateService();
 
         if (request.MessageId.HasValue)
         {
@@ -852,6 +837,7 @@ public sealed class CopilotActionsController(
     /// strictly scoped to the caller's JWT role, and records an audit trail entry.
     /// </summary>
     [HttpPost("export-bulk")]
+    [EnableRateLimiting("copilot-export")]
     public async Task<IActionResult> ExportBulk(
         [FromBody] ExportBulkRequest? request,
         CancellationToken ct)
@@ -890,8 +876,7 @@ public sealed class CopilotActionsController(
             });
         }
 
-        var bulkExport = CreateBulkExportService();
-        var export = await bulkExport.BuildBulkExportAsync(dataset, request?.Format, actualRole, ct);
+        var export = await bulkExportService.BuildBulkExportAsync(dataset, request?.Format, actualRole, ct);
 
         var audit = CopilotActionAudit.Create(
             userId: userId,

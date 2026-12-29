@@ -7,15 +7,16 @@ using SmarterHealth.Api.Common;
 using SmarterHealth.Api.Services;
 using SmarterHealth.Api.Services.Copilot;
 using SmarterHealth.Application.Abstractions;
-using SmarterHealth.Application.Abstractions.Hrms;
 using SmarterHealth.Domain.Entities;
 using SmarterHealth.Domain.Enums;
 
 namespace SmarterHealth.Api.Controllers;
 
 /// <summary>
-/// Role-scoped Smart RAG-enabled Gemini AI copilot with persistent SQL Server chat history,
-/// cross-chat memory, true SSE streaming, and safe Proposal -&gt; Confirm -&gt; Execute write proposals.
+/// Role-scoped Gemini AI copilot grounded with query-aware weighted lexical SQL retrieval,
+/// persistent SQL Server chat history, cross-chat memory, live token SSE streaming for
+/// plain-Markdown turns (with chunked replay for structured JSON turns covering charts,
+/// tables, slides, and write actions), and safe Proposal -&gt; Confirm -&gt; Execute workflows.
 /// HRMS data is accessed exclusively via modular Dapper repositories.
 /// </summary>
 [Route("api/ai/copilot")]
@@ -23,13 +24,9 @@ namespace SmarterHealth.Api.Controllers;
 public sealed partial class CopilotController(
     IApplicationReadDbContext readDb,
     IApplicationWriteDbContext writeDb,
-    IHrmsEmployeeRepository hrmsEmployees,
-    IHrmsLeaveRepository hrmsLeaves,
-    IHrmsAttendanceRepository hrmsAttendance,
-    IHrmsPayrollRepository hrmsPayroll,
     ICurrentUserService currentUser,
-    IHttpClientFactory httpClientFactory,
-    IConfiguration configuration,
+    CopilotRagService ragService,
+    CopilotGeminiClient geminiClient,
     ILogger<CopilotController> logger) : ApiControllerBase
 {
     private const int MaxPromptLength = 4000;
@@ -124,7 +121,7 @@ public sealed partial class CopilotController(
         string? AttachmentText,
         CopilotSettingsDto? Settings = null);
 
-    /// <summary>RAG citation describing which data source grounded the answer.</summary>
+    /// <summary>Source citation describing which SQL data source grounded the answer.</summary>
     public sealed record RagSourceDto(string Kind, string Label, int Count);
 
     /// <summary>Chart specification rendered interactively on the client.</summary>
@@ -165,12 +162,6 @@ public sealed partial class CopilotController(
         CopilotActionProposalDto? ProposedAction = null,
         string? MemorySaved = null,
         IReadOnlyList<CopilotActionProposalDto>? ProposedActions = null);
-
-    private CopilotRagService CreateRagService() =>
-        new(readDb, writeDb, hrmsEmployees, hrmsLeaves, hrmsAttendance, hrmsPayroll, currentUser);
-
-    private CopilotGeminiClient CreateGeminiClient() =>
-        new(httpClientFactory, configuration, logger);
 
     /// <summary>Returns the current user's role-based Scopilot capabilities, switchable scope badges, and starter prompts.</summary>
     [HttpGet("capabilities")]
@@ -617,7 +608,7 @@ public sealed partial class CopilotController(
         return NoContent();
     }
 
-    /// <summary>Queries the role-scoped Smart RAG copilot and persists the turn to chat history.</summary>
+    /// <summary>Queries the role-scoped copilot using weighted lexical SQL retrieval and persists the turn to chat history.</summary>
     [HttpPost("ask")]
     [EnableRateLimiting("ai-extract")]
     public async Task<ActionResult<CopilotResponse>> Ask([FromBody] CopilotRequest request, CancellationToken ct)
@@ -628,7 +619,6 @@ public sealed partial class CopilotController(
             return errorResult;
         }
 
-        var ragService = CreateRagService();
         var slashResult = CopilotTools.TryParseSlashCommand(
             request.Prompt,
             turn!.EffectiveRole,
@@ -636,7 +626,7 @@ public sealed partial class CopilotController(
             turn.Settings.MemoryEnabled);
         if (slashResult is not null)
         {
-            var slashResponse = await BuildSlashCommandResponseAsync(slashResult, turn, ragService, ct);
+            var slashResponse = await BuildSlashCommandResponseAsync(slashResult, turn, ct);
             slashResponse = await PersistAssistantMessageAsync(turn.Conversation, slashResponse, ct);
             return Ok(slashResponse);
         }
@@ -658,7 +648,6 @@ public sealed partial class CopilotController(
                 ? await ragService.BuildRagBundleAsync(request.Prompt, turn.EffectiveRole, plan, ct)
                 : CopilotPolicyProvider.BuildDisabledRagBundle();
 
-            var geminiClient = CreateGeminiClient();
             responsePayload = await geminiClient.GenerateStructuredResponseAsync(request, turn, plan, rag, ragService, memoryBlock, ct);
             if (turn.IsFirstTurn && !string.IsNullOrWhiteSpace(responsePayload.ConversationTitle))
             {
@@ -680,8 +669,10 @@ public sealed partial class CopilotController(
     /// <summary>
     /// Streams Scopilot responses over Server-Sent Events (SSE).
     /// Conversational read turns stream live plain-Markdown tokens directly from Gemini
-    /// <c>streamGenerateContent?alt=sse</c>; structured turns (charts/tables/slides/actions)
-    /// execute the structured JSON call and stream the finalized reply with zero broken JSON.
+    /// <c>streamGenerateContent?alt=sse</c> (<c>streamMode: "live"</c>); structured turns
+    /// (charts/tables/slides/actions) execute the structured JSON call and replay the finalized
+    /// reply in chunks (<c>streamMode: "structured"</c>). Slash commands, role restrictions,
+    /// and unavailable-model fallbacks emit <c>streamMode: "deterministic"</c>.
     /// </summary>
     [HttpPost("stream")]
     [EnableRateLimiting("ai-extract")]
@@ -709,39 +700,61 @@ public sealed partial class CopilotController(
 
         try
         {
-            await WriteSseAsync(new
-            {
-                type = "meta",
-                conversationId = turn!.Conversation.ConversationId,
-                conversationTitle = turn.Conversation.Title
-            });
-
-            var ragService = CreateRagService();
             var slashResult = CopilotTools.TryParseSlashCommand(
                 request.Prompt,
-                turn.EffectiveRole,
+                turn!.EffectiveRole,
                 turn.CanProposeWrites,
                 turn.Settings.MemoryEnabled);
             if (slashResult is not null)
             {
-                var slashResponse = await BuildSlashCommandResponseAsync(slashResult, turn, ragService, ct);
+                const string streamMode = "deterministic";
+                await WriteSseAsync(new
+                {
+                    type = "meta",
+                    conversationId = turn.Conversation.ConversationId,
+                    conversationTitle = turn.Conversation.Title,
+                    streamMode
+                });
+                var slashResponse = await BuildSlashCommandResponseAsync(slashResult, turn, ct);
                 await CopilotGeminiClient.WriteChunkedDeltasAsync(slashResponse.Reply, WriteSseAsync);
                 slashResponse = await PersistAssistantMessageAsync(turn.Conversation, slashResponse, ct);
-                await WriteSseAsync(new { type = "done", response = slashResponse });
+                await WriteSseAsync(new { type = "done", streamMode, response = slashResponse });
                 return;
             }
 
             var restrictionReply = CopilotPolicyProvider.CheckRoleRestriction(request.Prompt, turn.Policy);
             if (restrictionReply is not null)
             {
+                const string streamMode = "deterministic";
+                await WriteSseAsync(new
+                {
+                    type = "meta",
+                    conversationId = turn.Conversation.ConversationId,
+                    conversationTitle = turn.Conversation.Title,
+                    streamMode
+                });
                 await CopilotGeminiClient.WriteChunkedDeltasAsync(restrictionReply, WriteSseAsync);
                 var restricted = CopilotPolicyProvider.BuildRestrictionResponse(restrictionReply, turn);
                 restricted = await PersistAssistantMessageAsync(turn.Conversation, restricted, ct);
-                await WriteSseAsync(new { type = "done", response = restricted });
+                await WriteSseAsync(new { type = "done", streamMode, response = restricted });
                 return;
             }
 
             var plan = ragService.ClassifyQuery(request.Prompt);
+            var needsStructured =
+                plan.WantsChart ||
+                plan.WantsTable ||
+                plan.WantsSlides ||
+                (turn.CanProposeWrites && (plan.WantsAction || CopilotPolicyProvider.LooksLikePendingActionFollowUp(request.Prompt, turn.PriorMessages)));
+
+            await WriteSseAsync(new
+            {
+                type = "meta",
+                conversationId = turn.Conversation.ConversationId,
+                conversationTitle = turn.Conversation.Title,
+                streamMode = needsStructured ? "structured" : "live"
+            });
+
             var memoryBlock = turn.Settings.MemoryEnabled
                 ? await ragService.LoadMemoryContextAsync(turn.UserId, turn.EffectiveRole, ct)
                 : string.Empty;
@@ -749,14 +762,8 @@ public sealed partial class CopilotController(
                 ? await ragService.BuildRagBundleAsync(request.Prompt, turn.EffectiveRole, plan, ct)
                 : CopilotPolicyProvider.BuildDisabledRagBundle();
 
-            var needsStructured =
-                plan.WantsChart ||
-                plan.WantsTable ||
-                plan.WantsSlides ||
-                (turn.CanProposeWrites && (plan.WantsAction || CopilotPolicyProvider.LooksLikePendingActionFollowUp(request.Prompt, turn.PriorMessages)));
-
-            var geminiClient = CreateGeminiClient();
             CopilotResponse finalResponse;
+            string doneStreamMode;
             if (needsStructured)
             {
                 finalResponse = await geminiClient.GenerateStructuredResponseAsync(request, turn, plan, rag, ragService, memoryBlock, ct);
@@ -771,6 +778,7 @@ public sealed partial class CopilotController(
                     RoleScope = turn.Policy.ScopeLabel,
                     SuggestedFollowUps = turn.Settings.AutoFollowUps ? finalResponse.SuggestedFollowUps : []
                 };
+                doneStreamMode = finalResponse.UsedGemini ? "structured" : "deterministic";
                 await CopilotGeminiClient.WriteChunkedDeltasAsync(finalResponse.Reply, WriteSseAsync);
             }
             else
@@ -802,6 +810,7 @@ public sealed partial class CopilotController(
                         RoleScope = turn.Policy.ScopeLabel,
                         MemorySaved = memorySaved
                     };
+                    doneStreamMode = "deterministic";
                     await CopilotGeminiClient.WriteChunkedDeltasAsync(finalResponse.Reply, WriteSseAsync);
                 }
                 else
@@ -830,11 +839,12 @@ public sealed partial class CopilotController(
                         ProposedAction: salvagedProposal,
                         MemorySaved: memorySaved,
                         ProposedActions: salvagedProposal is not null ? [salvagedProposal] : null);
+                    doneStreamMode = "live";
                 }
             }
 
             finalResponse = await PersistAssistantMessageAsync(turn.Conversation, finalResponse, ct);
-            await WriteSseAsync(new { type = "done", response = finalResponse });
+            await WriteSseAsync(new { type = "done", streamMode = doneStreamMode, response = finalResponse });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1012,7 +1022,6 @@ public sealed partial class CopilotController(
     private async Task<CopilotResponse> BuildSlashCommandResponseAsync(
         CopilotTools.SlashCommandResult slash,
         CopilotPolicyProvider.PreparedTurn turn,
-        CopilotRagService ragService,
         CancellationToken ct)
     {
         CopilotActionProposalDto? authorized = null;

@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Claims;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
@@ -6,7 +7,6 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.ResponseCompression;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
@@ -91,10 +91,56 @@ builder.Services.AddRateLimiter(options =>
                 SegmentsPerWindow = 3,
                 QueueLimit = 0
             }));
+
+    static string ResolveCopilotPartitionKey(HttpContext httpContext)
+    {
+        var sub = httpContext.User.FindFirstValue("sub");
+        if (!string.IsNullOrWhiteSpace(sub))
+        {
+            return sub;
+        }
+
+        var nameId = httpContext.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!string.IsNullOrWhiteSpace(nameId))
+        {
+            return nameId;
+        }
+
+        var name = httpContext.User.Identity?.Name;
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            return name;
+        }
+
+        return httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    }
+
+    options.AddPolicy("copilot-actions", httpContext =>
+        RateLimitPartition.GetSlidingWindowLimiter(
+            partitionKey: ResolveCopilotPartitionKey(httpContext),
+            factory: _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 20,
+                Window = TimeSpan.FromMinutes(1),
+                SegmentsPerWindow = 2,
+                QueueLimit = 0
+            }));
+
+    options.AddPolicy("copilot-export", httpContext =>
+        RateLimitPartition.GetSlidingWindowLimiter(
+            partitionKey: ResolveCopilotPartitionKey(httpContext),
+            factory: _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                SegmentsPerWindow = 2,
+                QueueLimit = 0
+            }));
 });
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddCopilotServices();
 
 builder.Services.AddControllers();
 if (builder.Environment.IsDevelopment())
@@ -167,7 +213,7 @@ builder.Services.AddCors(options =>
         policy.WithOrigins(allowedOrigins)
               .WithHeaders("Authorization", "Content-Type", "Accept", "X-Requested-With")
               .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-              .WithExposedHeaders("Content-Disposition", "X-Export-Row-Count")
+              .WithExposedHeaders("Content-Disposition", "X-Export-Row-Count", "X-Content-SHA256", "X-Report-Audit-Id")
               .AllowCredentials());
 });
 
@@ -253,154 +299,15 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseCors("SmarterHealthCors");
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<SmarterHealthDbContext>();
-    await db.Database.EnsureCreatedAsync();
-
-    await db.Database.ExecuteSqlRawAsync("""
-        IF OBJECT_ID('dbo.HrmsDepartments', 'U') IS NULL
-        BEGIN
-            CREATE TABLE dbo.HrmsDepartments (
-                DepartmentId INT IDENTITY(1,1) PRIMARY KEY,
-                DepartmentName NVARCHAR(80) NOT NULL UNIQUE
-            );
-            INSERT INTO dbo.HrmsDepartments (DepartmentName) VALUES
-            ('Medical'), ('Nursing'), ('Pharmacy'), ('Laboratory'), ('Radiology'), ('Admin'), ('Support');
-        END
-
-        IF OBJECT_ID('dbo.HrmsEmployees', 'U') IS NULL
-        BEGIN
-            CREATE TABLE dbo.HrmsEmployees (
-                EmployeeId INT IDENTITY(1,1) PRIMARY KEY,
-                UserId UNIQUEIDENTIFIER NULL REFERENCES dbo.Users(UserId) ON DELETE SET NULL,
-                EmployeeCode NVARCHAR(16) NOT NULL UNIQUE,
-                FullName NVARCHAR(150) NOT NULL,
-                DepartmentId INT NOT NULL REFERENCES dbo.HrmsDepartments(DepartmentId),
-                RoleTitle NVARCHAR(100) NOT NULL,
-                ShiftType NVARCHAR(16) NOT NULL DEFAULT 'Day',
-                MonthlyGross DECIMAL(12,2) NOT NULL,
-                IsActive BIT NOT NULL DEFAULT 1,
-                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
-            );
-        END
-
-        IF OBJECT_ID('dbo.HrmsAttendanceRecords', 'U') IS NULL
-        BEGIN
-            CREATE TABLE dbo.HrmsAttendanceRecords (
-                AttendanceId INT IDENTITY(1,1) PRIMARY KEY,
-                EmployeeId INT NOT NULL REFERENCES dbo.HrmsEmployees(EmployeeId) ON DELETE CASCADE,
-                AttendanceDate DATE NOT NULL,
-                Status NVARCHAR(2) NOT NULL,
-                CheckInTime TIME NULL,
-                CheckOutTime TIME NULL,
-                HoursWorked DECIMAL(4,2) NOT NULL DEFAULT 0,
-                IsLate BIT NOT NULL DEFAULT 0,
-                IsManual BIT NOT NULL DEFAULT 0,
-                CONSTRAINT UQ_HrmsAttendance_Employee_Date UNIQUE (EmployeeId, AttendanceDate)
-            );
-        END
-
-        IF OBJECT_ID('dbo.HrmsLeaveRequests', 'U') IS NULL
-        BEGIN
-            CREATE TABLE dbo.HrmsLeaveRequests (
-                LeaveRequestId INT IDENTITY(1,1) PRIMARY KEY,
-                EmployeeId INT NOT NULL REFERENCES dbo.HrmsEmployees(EmployeeId) ON DELETE CASCADE,
-                LeaveType NVARCHAR(16) NOT NULL,
-                FromDate DATE NOT NULL,
-                ToDate DATE NOT NULL,
-                Reason NVARCHAR(300) NOT NULL,
-                Status NVARCHAR(16) NOT NULL DEFAULT 'Pending',
-                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
-            );
-        END
-
-        IF OBJECT_ID('dbo.HrmsPayrollRuns', 'U') IS NULL
-        BEGIN
-            CREATE TABLE dbo.HrmsPayrollRuns (
-                PayrollRunId INT IDENTITY(1,1) PRIMARY KEY,
-                PayMonth NVARCHAR(7) NOT NULL UNIQUE,
-                Status NVARCHAR(16) NOT NULL DEFAULT 'draft',
-                UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
-            );
-        END
-
-        IF OBJECT_ID('dbo.CopilotConversations', 'U') IS NULL
-        BEGIN
-            CREATE TABLE dbo.CopilotConversations (
-                ConversationId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
-                UserId UNIQUEIDENTIFIER NOT NULL REFERENCES dbo.Users(UserId) ON DELETE CASCADE,
-                UserRole NVARCHAR(50) NOT NULL,
-                Title NVARCHAR(120) NOT NULL,
-                ActiveSection NVARCHAR(64) NULL,
-                IsArchived BIT NOT NULL DEFAULT 0,
-                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
-                UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
-            );
-            CREATE INDEX IX_CopilotConversations_User_Role_UpdatedAt
-                ON dbo.CopilotConversations (UserId, UserRole, UpdatedAt DESC);
-        END
-
-        IF OBJECT_ID('dbo.CopilotMessages', 'U') IS NULL
-        BEGIN
-            CREATE TABLE dbo.CopilotMessages (
-                MessageId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
-                ConversationId UNIQUEIDENTIFIER NOT NULL REFERENCES dbo.CopilotConversations(ConversationId) ON DELETE CASCADE,
-                SenderRole NVARCHAR(16) NOT NULL,
-                Content NVARCHAR(MAX) NOT NULL,
-                AttachmentName NVARCHAR(255) NULL,
-                PayloadJson NVARCHAR(MAX) NULL,
-                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
-            );
-            CREATE INDEX IX_CopilotMessages_Conversation_CreatedAt
-                ON dbo.CopilotMessages (ConversationId, CreatedAt ASC);
-        END
-
-        IF OBJECT_ID('dbo.CopilotActionAudits', 'U') IS NULL
-        BEGIN
-            CREATE TABLE dbo.CopilotActionAudits (
-                AuditId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
-                UserId UNIQUEIDENTIFIER NOT NULL REFERENCES dbo.Users(UserId),
-                UserRole NVARCHAR(50) NOT NULL,
-                EffectiveRole NVARCHAR(50) NOT NULL,
-                ConversationId UNIQUEIDENTIFIER NULL,
-                MessageId UNIQUEIDENTIFIER NULL,
-                ActionType NVARCHAR(80) NOT NULL,
-                TargetId NVARCHAR(120) NULL,
-                Summary NVARCHAR(400) NOT NULL,
-                PayloadJson NVARCHAR(MAX) NOT NULL,
-                Status NVARCHAR(24) NOT NULL CHECK (Status IN ('Proposed', 'Executed', 'Cancelled', 'Failed')),
-                ResultJson NVARCHAR(MAX) NULL,
-                ErrorMessage NVARCHAR(1000) NULL,
-                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
-                ResolvedAt DATETIME2 NULL
-            );
-            CREATE INDEX IX_CopilotActionAudits_User_CreatedAt
-                ON dbo.CopilotActionAudits (UserId, CreatedAt DESC);
-        END
-
-        IF OBJECT_ID('dbo.CopilotMemories', 'U') IS NULL
-        BEGIN
-            CREATE TABLE dbo.CopilotMemories (
-                MemoryId UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
-                UserId UNIQUEIDENTIFIER NOT NULL REFERENCES dbo.Users(UserId) ON DELETE CASCADE,
-                UserRole NVARCHAR(50) NOT NULL,
-                Category NVARCHAR(32) NOT NULL CHECK (Category IN ('preference', 'fact', 'workflow', 'note')),
-                Content NVARCHAR(1000) NOT NULL,
-                SourceConversationId UNIQUEIDENTIFIER NULL,
-                IsActive BIT NOT NULL DEFAULT 1,
-                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
-                UpdatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
-            );
-            CREATE INDEX IX_CopilotMemories_User_Role_IsActive
-                ON dbo.CopilotMemories (UserId, UserRole, IsActive);
-        END
-        """);
+    await DevelopmentDatabaseInitializer.InitializeAsync(db);
 }
 
 app.MapHealthChecks("/health");

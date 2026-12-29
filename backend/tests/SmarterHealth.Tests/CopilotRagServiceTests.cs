@@ -1,9 +1,108 @@
+using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore.Query;
 using SmarterHealth.Api.Services;
+using SmarterHealth.Application.Abstractions;
+using SmarterHealth.Application.Abstractions.Hrms;
+using SmarterHealth.Domain.Entities;
+using SmarterHealth.Domain.Enums;
 
 namespace SmarterHealth.Tests;
 
 public sealed class CopilotRagServiceTests
 {
+    private sealed class TestAsyncEnumerator<T>(IEnumerator<T> inner) : IAsyncEnumerator<T>
+    {
+        public T Current => inner.Current;
+        public ValueTask<bool> MoveNextAsync() => new(inner.MoveNext());
+        public ValueTask DisposeAsync()
+        {
+            inner.Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class TestAsyncQueryProvider<TEntity>(IQueryProvider inner) : IAsyncQueryProvider
+    {
+        public IQueryable CreateQuery(Expression expression) => new TestAsyncEnumerable<TEntity>(expression);
+        public IQueryable<TElement> CreateQuery<TElement>(Expression expression) => new TestAsyncEnumerable<TElement>(expression);
+        public object? Execute(Expression expression) => inner.Execute(expression);
+        public TResult Execute<TResult>(Expression expression) => inner.Execute<TResult>(expression);
+
+        public TResult ExecuteAsync<TResult>(Expression expression, CancellationToken cancellationToken = default)
+        {
+            var expectedResultType = typeof(TResult).GetGenericArguments()[0];
+            var result = typeof(IQueryProvider)
+                .GetMethods()
+                .Single(m => m.Name == nameof(IQueryProvider.Execute) && m.IsGenericMethod && m.GetParameters().Length == 1)
+                .MakeGenericMethod(expectedResultType)
+                .Invoke(this, [expression]);
+
+            return (TResult)typeof(Task)
+                .GetMethod(nameof(Task.FromResult))!
+                .MakeGenericMethod(expectedResultType)
+                .Invoke(null, [result])!;
+        }
+    }
+
+    private sealed class TestAsyncEnumerable<T> : EnumerableQuery<T>, IAsyncEnumerable<T>, IQueryable<T>
+    {
+        public TestAsyncEnumerable(IEnumerable<T> enumerable) : base(enumerable) { }
+        public TestAsyncEnumerable(Expression expression) : base(expression) { }
+        public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
+            new TestAsyncEnumerator<T>(this.AsEnumerable().GetEnumerator());
+        IQueryProvider IQueryable.Provider => new TestAsyncQueryProvider<T>(this);
+    }
+
+    private sealed class StubReadDbContext : IApplicationReadDbContext
+    {
+        public IQueryable<Role> Roles { get; init; } = new TestAsyncEnumerable<Role>([]);
+        public IQueryable<User> Users { get; init; } = new TestAsyncEnumerable<User>([]);
+        public IQueryable<Patient> Patients { get; init; } = new TestAsyncEnumerable<Patient>([]);
+        public IQueryable<PreAuthorization> PreAuthorizations { get; init; } = new TestAsyncEnumerable<PreAuthorization>([]);
+        public IQueryable<AuditLog> AuditLogs { get; init; } = new TestAsyncEnumerable<AuditLog>([]);
+        public IQueryable<RefreshToken> RefreshTokens { get; init; } = new TestAsyncEnumerable<RefreshToken>([]);
+        public IQueryable<CopilotConversation> CopilotConversations { get; init; } = new TestAsyncEnumerable<CopilotConversation>([]);
+        public IQueryable<CopilotMessage> CopilotMessages { get; init; } = new TestAsyncEnumerable<CopilotMessage>([]);
+        public IQueryable<CopilotActionAudit> CopilotActionAudits { get; init; } = new TestAsyncEnumerable<CopilotActionAudit>([]);
+        public IQueryable<CopilotMemory> CopilotMemories { get; init; } = new TestAsyncEnumerable<CopilotMemory>([]);
+    }
+
+    private sealed class StubHrmsEmployeeRepo(IReadOnlyList<HrmsEmployeeDto> employees) : IHrmsEmployeeRepository
+    {
+        public Task<IReadOnlyList<HrmsEmployeeDto>> GetActiveEmployeesAsync(CancellationToken ct = default) => Task.FromResult(employees);
+        public Task<HrmsEmployeeDto?> GetEmployeeByIdAsync(int employeeId, CancellationToken ct = default) => Task.FromResult(employees.FirstOrDefault(e => e.EmployeeId == employeeId));
+        public Task<HrmsEmployeeDto?> GetEmployeeByCodeAsync(string employeeCode, CancellationToken ct = default) => Task.FromResult(employees.FirstOrDefault(e => e.EmployeeCode == employeeCode));
+        public Task<IReadOnlyList<HrmsEmployeeDto>> GetEmployeesByCodesAsync(IEnumerable<string> employeeCodes, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<HrmsEmployeeDto>>([]);
+        public Task<HrmsEmployeeDto> CreateEmployeeAsync(string fullName, string deptName, string roleTitle, string shiftType, decimal monthlyGross, Guid? userId = null, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<HrmsEmployeeDto>> BulkCreateEmployeesAsync(IReadOnlyList<HrmsEmployeeWriteItem> items, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<HrmsEmployeeDto?> UpdateEmployeeAsync(int employeeId, string fullName, string deptName, string roleTitle, string shiftType, decimal monthlyGross, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task SyncMissingStaffUsersAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task EnsureStaffEmployeeForUserAsync(Guid userId, string fullName, string roleName, string? department, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class StubHrmsLeaveRepo : IHrmsLeaveRepository
+    {
+        public Task<IReadOnlyList<HrmsLeaveDto>> GetLeavesAsync(int? top = null, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<HrmsLeaveDto>>([]);
+        public Task<HrmsLeaveDto> CreateLeaveAsync(int employeeId, string employeeCode, string employeeName, string leaveType, DateOnly fromDate, DateOnly toDate, string reason, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<HrmsLeaveDto?> DecideLeaveAsync(int leaveRequestId, bool approved, CancellationToken ct = default) => throw new NotImplementedException();
+    }
+
+    private sealed class StubHrmsAttendanceRepo : IHrmsAttendanceRepository
+    {
+        public Task<IReadOnlyList<HrmsAttendanceDto>> GetAttendanceAsync(DateOnly? startDate, DateOnly? endDate, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<HrmsAttendanceDto>>([]);
+        public Task<HrmsAttendanceDto> UpsertAttendanceAsync(HrmsAttendanceWriteItem item, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<IReadOnlyList<HrmsAttendanceDto>> BulkUpsertAttendanceAsync(IReadOnlyList<HrmsAttendanceWriteItem> items, CancellationToken ct = default) => throw new NotImplementedException();
+    }
+
+    private sealed class StubHrmsPayrollRepo : IHrmsPayrollRepository
+    {
+        public Task<Dictionary<string, string>> GetPayrollStatusesAsync(CancellationToken ct = default) => Task.FromResult(new Dictionary<string, string>());
+        public Task<IReadOnlyList<HrmsPayrollRunDto>> GetRecentPayrollRunsAsync(int top = 6, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<HrmsPayrollRunDto>>([]);
+        public Task<bool> IsPayrollLockedAsync(string payMonth, CancellationToken ct = default) => Task.FromResult(false);
+        public Task<bool> AnyPayrollLockedAsync(IEnumerable<string> payMonths, CancellationToken ct = default) => Task.FromResult(false);
+        public Task<HrmsPayrollRunDto> UpsertPayrollStatusAsync(string payMonth, string status, CancellationToken ct = default) => throw new NotImplementedException();
+    }
+
     private static CopilotRagService CreateService() =>
         new(
             readDb: null!,
@@ -302,5 +401,109 @@ public sealed class CopilotRagServiceTests
         Assert.Contains("patient", plan.SearchTerms, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("penicillin", plan.SearchTerms, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("allergy", plan.SearchTerms, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ClassifyQuery_SearchTerms_FiltersTwoCharStopWordsButPreservesAttendanceCodes()
+    {
+        var sut = CreateService();
+
+        var plan = sut.ClassifyQuery("Who is on WO or HO in an ICU at night?");
+
+        foreach (var stop in new[] { "is", "on", "or", "in", "an", "at" })
+        {
+            Assert.DoesNotContain(stop, plan.SearchTerms, StringComparer.OrdinalIgnoreCase);
+        }
+
+        Assert.Contains("WO", plan.SearchTerms, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("HO", plan.SearchTerms, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("ICU", plan.SearchTerms, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ComputeTokenScore_ExactBeatsWholeWordBeatsSubstring()
+    {
+        const double baseWeight = 10.0;
+
+        var exactId = CopilotRagService.ComputeTokenScore("SH-1001", "sh-1001", baseWeight, isIdentifier: true);
+        var wholeWordId = CopilotRagService.ComputeTokenScore("Ref SH-1001 active", "SH-1001", baseWeight, isIdentifier: true);
+        var substringId = CopilotRagService.ComputeTokenScore("XSH-10010", "SH-1001", baseWeight, isIdentifier: true);
+
+        Assert.True(exactId > wholeWordId);
+        Assert.True(wholeWordId > substringId);
+        Assert.True(substringId > 0.0);
+
+        var exactField = CopilotRagService.ComputeTokenScore("Cardiology", "cardiology", baseWeight, isIdentifier: false);
+        var wholeWordField = CopilotRagService.ComputeTokenScore("Senior Cardiology Nurse", "cardiology", baseWeight, isIdentifier: false);
+        var substringField = CopilotRagService.ComputeTokenScore("Neurocardiology", "cardiology", baseWeight, isIdentifier: false);
+
+        Assert.True(exactField > wholeWordField);
+        Assert.True(wholeWordField > substringField);
+        Assert.Equal(20.0, exactField, precision: 6);
+        Assert.Equal(15.0, wholeWordField, precision: 6);
+        Assert.Equal(10.0, substringField, precision: 6);
+
+        Assert.Equal(0.0, CopilotRagService.ComputeTokenScore("Cardiology", "oncology", baseWeight));
+        Assert.Equal(0.0, CopilotRagService.ComputeTokenScore("   ", "cardiology", baseWeight));
+        Assert.Equal(30.0, CopilotRagService.ComputeTokenScore("Cardiology", "cardiology", baseWeight, rarityWeight: 1.5), precision: 6);
+    }
+
+    [Fact]
+    public void ComputeTermRarityWeights_RewardsRareTermsAndKeepsUniversalTermsAtOne()
+    {
+        var docs = new[]
+        {
+            "hospital cardiology nurse shift",
+            "hospital cardiology doctor shift",
+            "hospital radiology tech shift",
+            "hospital pediatrics nurse shift",
+            "hospital oncology specialist shift"
+        };
+
+        var weights = CopilotRagService.ComputeTermRarityWeights(["hospital", "oncology"], docs);
+
+        Assert.Equal(1.0, weights["hospital"], precision: 6);
+        Assert.True(weights["oncology"] > weights["hospital"]);
+        Assert.InRange(weights["oncology"], 1.01, 1.65);
+
+        Assert.Empty(CopilotRagService.ComputeTermRarityWeights([], docs));
+        Assert.Equal(1.0, CopilotRagService.ComputeTermRarityWeights(["solo"], ["only one doc"])["solo"], precision: 6);
+    }
+
+    [Fact]
+    public async Task BuildRagBundleAsync_AdminHrmsBundle_FormatsPayrollInInr()
+    {
+        var employees = new[]
+        {
+            new HrmsEmployeeDto(1, "E101", "Dr. Kavita Rao", 1, "Cardiology", "Consultant", "Day", 250_000m, null, true, DateTime.UtcNow),
+            new HrmsEmployeeDto(2, "E102", "Rohan Mehta", 2, "ICU", "Nurse", "Night", 85_000m, null, true, DateTime.UtcNow)
+        };
+
+        var sut = new CopilotRagService(
+            new StubReadDbContext(),
+            writeDb: null!,
+            new StubHrmsEmployeeRepo(employees),
+            new StubHrmsLeaveRepo(),
+            new StubHrmsAttendanceRepo(),
+            new StubHrmsPayrollRepo(),
+            currentUser: null!);
+
+        var plan = sut.ClassifyQuery("Summarize payroll for our staff");
+        var bundle = await sut.BuildRagBundleAsync("Summarize payroll for our staff", UserRoles.Admin, plan, CancellationToken.None);
+
+        Assert.Contains($"TOTAL MONTHLY GROSS: ₹{335_000m:N0}", bundle.ContextText);
+        Assert.Contains("DEPARTMENT PAYROLL (INR):", bundle.ContextText);
+        Assert.Contains($"Cardiology: 1 staff | ₹{250_000m:N0}/mo", bundle.ContextText);
+        Assert.Contains($"ICU: 1 staff | ₹{85_000m:N0}/mo", bundle.ContextText);
+        Assert.Contains($"₹{335_000m:N0}/mo gross", bundle.DefaultSummary);
+        Assert.DoesNotContain($"${335_000m:N0}", bundle.ContextText);
+
+        var payrollChart = Assert.Single(bundle.DefaultCharts, c => c.Title.Contains("Payroll", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("Monthly Payroll by Department (₹)", payrollChart.Title);
+        Assert.Equal("INR", payrollChart.Unit);
+
+        Assert.NotNull(bundle.DefaultTable);
+        Assert.Contains("Monthly Gross (INR)", bundle.DefaultTable!.Columns);
+        Assert.Contains(bundle.DefaultTable.Rows, r => r[0] == "Cardiology" && r[2] == $"₹{250_000m:N0}");
     }
 }

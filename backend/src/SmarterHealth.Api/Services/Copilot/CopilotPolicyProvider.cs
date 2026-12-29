@@ -178,7 +178,7 @@ public static partial class CopilotPolicyProvider
             ConversationTitle: turn.Conversation.Title,
             RoleScope: turn.Policy.ScopeLabel);
 
-    /// <summary>Builds a deterministic SQL RAG fallback response when Gemini is unavailable or unconfigured.</summary>
+    /// <summary>Builds a deterministic weighted lexical SQL retrieval fallback response when Gemini is unavailable or unconfigured.</summary>
     public static CopilotController.CopilotResponse BuildFallbackResponse(
         CopilotRagService.RagBundle rag,
         RolePolicy policy,
@@ -195,7 +195,7 @@ public static partial class CopilotPolicyProvider
             Slides: plan.WantsSlides ? MapSlides(rag.DefaultSlides) : [],
             SuggestedFollowUps: settings.AutoFollowUps ? policy.StarterPrompts.Take(2).ToList() : []);
 
-    /// <summary>Returns an empty RAG bundle used when live SQL RAG context is disabled in user settings.</summary>
+    /// <summary>Returns an empty retrieval bundle used when live weighted lexical SQL retrieval context is disabled in user settings.</summary>
     public static CopilotRagService.RagBundle BuildDisabledRagBundle() =>
         new(
             "Live SQL RAG context is disabled in user Settings. Answer only from conversation history, memory, and attached files.",

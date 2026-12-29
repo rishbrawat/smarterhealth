@@ -41,34 +41,91 @@ interface StoredHrmsConfig {
   customComponents: CustomSalaryComponent[];
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readFiniteNumber(
+  source: Record<string, unknown>,
+  key: keyof SalaryConfig,
+  fallback: number,
+  max?: number
+): number {
+  const raw = source[key];
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return fallback;
+  if (max !== undefined && raw > max) return fallback;
+  return raw;
+}
+
+function readBoolean(
+  source: Record<string, unknown>,
+  key: keyof SalaryConfig,
+  fallback: boolean
+): boolean {
+  const raw = source[key];
+  return typeof raw === 'boolean' ? raw : fallback;
+}
+
+function parseSalaryConfig(raw: unknown): SalaryConfig {
+  if (!isPlainObject(raw)) return DEFAULT_SALARY_CONFIG;
+  const d = DEFAULT_SALARY_CONFIG;
+  return {
+    basic: readFiniteNumber(raw, 'basic', d.basic, 100),
+    hra: readFiniteNumber(raw, 'hra', d.hra, 100),
+    otAfter: readFiniteNumber(raw, 'otAfter', d.otAfter),
+    otMult: readFiniteNumber(raw, 'otMult', d.otMult),
+    night: readFiniteNumber(raw, 'night', d.night),
+    pfOn: readBoolean(raw, 'pfOn', d.pfOn),
+    pf: readFiniteNumber(raw, 'pf', d.pf, 100),
+    pfCap: readFiniteNumber(raw, 'pfCap', d.pfCap),
+    esiOn: readBoolean(raw, 'esiOn', d.esiOn),
+    esi: readFiniteNumber(raw, 'esi', d.esi, 100),
+    esiLimit: readFiniteNumber(raw, 'esiLimit', d.esiLimit),
+    ptOn: readBoolean(raw, 'ptOn', d.ptOn),
+    pt: readFiniteNumber(raw, 'pt', d.pt),
+    ptMin: readFiniteNumber(raw, 'ptMin', d.ptMin),
+    tdsOn: readBoolean(raw, 'tdsOn', d.tdsOn),
+    std: readFiniteNumber(raw, 'std', d.std),
+    cess: readFiniteNumber(raw, 'cess', d.cess, 100),
+  };
+}
+
+function parseCustomComponents(raw: unknown): CustomSalaryComponent[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: CustomSalaryComponent[] = [];
+  for (const item of raw) {
+    if (!isPlainObject(item)) continue;
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const type = item.type === 'E' || item.type === 'D' ? item.type : null;
+    const mode = item.mode === 'fix' || item.mode === 'pct' ? item.mode : null;
+    const val = typeof item.val === 'number' && Number.isFinite(item.val) && item.val >= 0 ? item.val : null;
+    if (name && type && mode && val !== null) {
+      valid.push({ name, type, mode, val });
+    }
+  }
+  return valid;
+}
+
 function loadStoredConfig(): StoredHrmsConfig {
   try {
-    const raw = window.localStorage.getItem(CONFIG_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<StoredHrmsConfig>;
-      const storedSalaryConfig =
-        parsed.salaryConfig &&
-        typeof parsed.salaryConfig === 'object' &&
-        !Array.isArray(parsed.salaryConfig)
-          ? parsed.salaryConfig
-          : null;
-      return {
-        salaryConfig: storedSalaryConfig
-          ? { ...DEFAULT_SALARY_CONFIG, ...storedSalaryConfig }
-          : DEFAULT_SALARY_CONFIG,
-        customComponents: Array.isArray(parsed.customComponents)
-          ? parsed.customComponents
-          : [],
-      };
+    if (typeof window === 'undefined') {
+      return { salaryConfig: DEFAULT_SALARY_CONFIG, customComponents: [] };
     }
+    const raw = window.localStorage.getItem(CONFIG_STORAGE_KEY);
+    if (!raw) {
+      return { salaryConfig: DEFAULT_SALARY_CONFIG, customComponents: [] };
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) {
+      return { salaryConfig: DEFAULT_SALARY_CONFIG, customComponents: [] };
+    }
+    return {
+      salaryConfig: parseSalaryConfig(parsed.salaryConfig),
+      customComponents: parseCustomComponents(parsed.customComponents),
+    };
   } catch {
-    // Ignore storage read errors
+    return { salaryConfig: DEFAULT_SALARY_CONFIG, customComponents: [] };
   }
-
-  return {
-    salaryConfig: DEFAULT_SALARY_CONFIG,
-    customComponents: [],
-  };
 }
 
 const TABS: Array<{ id: HrmsTab; label: string }> = [

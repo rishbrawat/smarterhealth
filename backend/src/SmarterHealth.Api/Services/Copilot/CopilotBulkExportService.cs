@@ -12,9 +12,9 @@ namespace SmarterHealth.Api.Services.Copilot;
 /// <summary>
 /// Queries role-scoped bulk SQL datasets and generates CSV (with formula-injection protection)
 /// or JSON export envelopes for Scopilot downloads, along with SHA-256 and file-slug helpers.
-/// Instantiated directly inside <c>CopilotActionsController</c> without extra DI registration.
+/// Registered as a scoped service via <c>AddCopilotServices()</c>.
 /// </summary>
-internal sealed partial class CopilotBulkExportService(
+public sealed partial class CopilotBulkExportService(
     IApplicationReadDbContext readDb,
     IHrmsEmployeeRepository hrmsEmployees,
     IHrmsLeaveRepository hrmsLeaves,
@@ -23,7 +23,7 @@ internal sealed partial class CopilotBulkExportService(
     ICurrentUserService currentUser)
 {
     /// <summary>Generated bulk export file artifact ready for HTTP download and auditing.</summary>
-    internal sealed record BulkExportArtifact(
+    public sealed record BulkExportArtifact(
         string Dataset,
         string Format,
         int RowCount,

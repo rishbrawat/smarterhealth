@@ -12,12 +12,12 @@ namespace SmarterHealth.Api.Services.Copilot;
 /// <summary>
 /// Manages persisted Scopilot proposal/batch double-submit checks, message payload updates,
 /// and <c>$step[N].&lt;key&gt;</c> placeholder resolution across chained batch steps.
-/// Instantiated directly inside <c>CopilotActionsController</c> without extra DI registration.
+/// Registered as a scoped service via <c>AddCopilotServices()</c>.
 /// </summary>
-internal sealed partial class CopilotProposalStateService(
+public sealed partial class CopilotProposalStateService(
     IApplicationReadDbContext readDb,
     IApplicationWriteDbContext writeDb,
-    ILogger logger)
+    ILogger<CopilotProposalStateService> logger)
 {
     private static readonly JsonSerializerOptions CamelJsonOptions = new()
     {
@@ -25,7 +25,7 @@ internal sealed partial class CopilotProposalStateService(
     };
 
     /// <summary>Persisted terminal or current status extracted from a message's proposal payload.</summary>
-    internal sealed record PersistedProposalState(string Status, string? AuditId);
+    public sealed record PersistedProposalState(string Status, string? AuditId);
 
     /// <summary>Reads the persisted single-proposal status and optional audit ID for double-submit protection.</summary>
     public async Task<PersistedProposalState?> GetPersistedProposalStateAsync(
