@@ -24,7 +24,7 @@ import {
   type BulkEmployeeDraft,
   type BulkExportFormat,
 } from '../utils/hrmsBulkUtils';
-import { formatInr } from '../utils/hrmsFormatters';
+import { formatUsd } from '../utils/hrmsFormatters';
 
 interface HrmsBulkDataModalProps {
   open: boolean;
@@ -38,9 +38,9 @@ interface HrmsBulkDataModalProps {
   onImported: (created: HrmsEmployee[]) => void;
 }
 
-const SAMPLE_MIXED_TEXT = `Dr. Meera Iyer, Medical, Senior Surgeon, Night, 210000
-Add Karan Malhotra to Radiology as MRI Technician on Day shift salary 44000
-Anjali Verma - Nursing - ICU Nurse - Night - 48000`;
+const SAMPLE_MIXED_TEXT = `Dr. Meera Iyer, Medical, Senior Surgeon, Night, 18000
+Add Karan Malhotra to Radiology as MRI Technician on Day shift salary 5800
+Anjali Verma - Nursing - ICU Nurse - Night - 6500`;
 
 export function HrmsBulkDataModal({
   open,
@@ -296,7 +296,7 @@ export function HrmsBulkDataModal({
                 rows={5}
                 value={rawText}
                 onChange={(e) => handleTextChange(e.target.value)}
-                placeholder="Paste CSV rows, Excel columns, JSON, or plain notes (e.g. 'Add Dr. Meera Iyer to Medical as Surgeon on Night shift salary 180000')..."
+                placeholder="Paste CSV rows, Excel columns, JSON, or plain notes (e.g. 'Add Dr. Meera Iyer to Medical as Surgeon on Night shift salary $15000')..."
                 className="w-full rounded-md border border-[var(--rule)] bg-[var(--surface)] p-3 font-mono text-xs text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] outline-none focus:border-[var(--accent)]"
               />
 
@@ -329,7 +329,7 @@ export function HrmsBulkDataModal({
                             <td className="px-3 py-2 text-[var(--ink-secondary)]">{d.role}</td>
                             <td className="px-3 py-2 text-[var(--ink-secondary)]">{d.shift}</td>
                             <td className="px-3 py-2 text-right tabular-nums text-[var(--ink)]">
-                              {formatInr(d.gross)}
+                              {formatUsd(d.gross)}
                             </td>
                             <td className="px-3 py-2">
                               <span

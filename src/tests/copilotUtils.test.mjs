@@ -167,7 +167,7 @@ describe('escapeCsvCell', () => {
 
   it('applies RFC 4180 quoting for commas, quotes, and newlines', () => {
     assert.equal(escapeCsvCell('plain value'), 'plain value');
-    assert.equal(escapeCsvCell('₹1,25,000'), '"₹1,25,000"');
+    assert.equal(escapeCsvCell('$125,000'), '"$125,000"');
     assert.equal(escapeCsvCell('say "hello"'), '"say ""hello"""');
     assert.equal(escapeCsvCell('line1\nline2'), '"line1\nline2"');
     assert.equal(escapeCsvCell('line1\r\nline2'), '"line1\r\nline2"');

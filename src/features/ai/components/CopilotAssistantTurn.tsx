@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Copy,
   Database,
+  Eye,
   FileCode2,
   FileDown,
   FileJson,
@@ -20,11 +21,13 @@ import type { CopilotActionProposal, CopilotMessage } from '../types';
 import { AiChartCard } from './AiChartCard';
 import { CopilotActionBatchCard, CopilotActionCard } from './CopilotActionCard';
 import { CopilotMessageBody } from './CopilotMessageBody';
+import { CsvTableRenderer, DraggablePreviewModal, PdfPreviewRenderer } from './renderers';
 
 interface CopilotAssistantTurnProps {
   message: CopilotMessage;
   compact?: boolean;
   isStreaming?: boolean;
+  streamMode?: string | null;
   conversationId?: string | null;
   messageId?: string | null;
   scopeRole?: string;
@@ -39,6 +42,7 @@ export function CopilotAssistantTurn({
   message,
   compact = false,
   isStreaming = false,
+  streamMode = null,
   conversationId,
   messageId,
   scopeRole,
@@ -52,7 +56,17 @@ export function CopilotAssistantTurn({
   const [copied, setCopied] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<{ blob: Blob; filename: string } | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [exportOpen]);
 
   useEffect(() => {
     if (isStreaming) {
@@ -100,6 +114,18 @@ export function CopilotAssistantTurn({
       toast.success('PDF report downloaded.');
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Failed to generate PDF.');
+    }
+  }
+
+  async function handlePreviewPdf() {
+    if (!response) return;
+    setExportOpen(false);
+    try {
+      const { buildCopilotPdfBlob } = await import('../utils/aiExporters');
+      const generated = buildCopilotPdfBlob(response);
+      setPdfPreview(generated);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to preview PDF.');
     }
   }
 
@@ -279,6 +305,8 @@ export function CopilotAssistantTurn({
           text={message.content}
           animate={Boolean(message.isNew) && !isStreaming}
           isStreaming={isStreaming}
+          streamMode={streamMode}
+          compact={compact}
           onTypingProgress={onTypingProgress}
           onTypingComplete={() => setTypingDone(true)}
         />
@@ -325,43 +353,13 @@ export function CopilotAssistantTurn({
             )}
 
             {hasTable && response.table && (
-              <div className="rounded-lg border border-[var(--rule)] overflow-hidden bg-[var(--surface)]">
-                <div className="px-3.5 py-2 border-b border-[var(--rule)] bg-[var(--surface-subtle)]/70 flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-semibold text-[var(--ink)] truncate">
-                    {response.table.title}
-                  </span>
-                  <span className="text-[10px] font-mono text-[var(--ink-muted)] shrink-0">
-                    {response.table.rows.length} row{response.table.rows.length === 1 ? '' : 's'}
-                  </span>
-                </div>
-                <div className="overflow-x-auto max-h-72">
-                  <table className="w-full text-left text-[12px]">
-                    <thead className="bg-[var(--canvas)] text-[var(--ink-muted)] border-b border-[var(--rule)]">
-                      <tr>
-                        {response.table.columns.map((col, ci) => (
-                          <th key={ci} className="px-3 py-2 font-medium whitespace-nowrap">
-                            {col}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--rule)]">
-                      {response.table.rows.map((row, ri) => (
-                        <tr key={ri} className="hover:bg-[var(--surface-hover)]/60 transition-colors">
-                          {row.map((cell, ci) => (
-                            <td
-                              key={ci}
-                              className="px-3 py-2 text-[var(--ink-secondary)] whitespace-nowrap"
-                            >
-                              {cell}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+              <CsvTableRenderer
+                columns={response.table.columns}
+                rows={response.table.rows}
+                title={response.table.title}
+                compact={compact}
+                maxBodyHeightClass="max-h-72"
+              />
             )}
 
             {hasSlides && (
@@ -441,14 +439,24 @@ export function CopilotAssistantTurn({
                     />
                     <div className="absolute left-0 top-full mt-1 z-20 w-52 rounded-md border border-[var(--rule-strong)] bg-[var(--surface)] shadow-lg py-1 text-[12px]">
                       {canExportPdf && (
-                        <button
-                          type="button"
-                          onClick={() => void handleExportPdf()}
-                          className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-[var(--ink)] hover:bg-[var(--surface-hover)] whitespace-nowrap"
-                        >
-                          <FileText className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                          <span>PDF Report</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void handlePreviewPdf()}
+                            className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-[var(--ink)] hover:bg-[var(--surface-hover)] whitespace-nowrap"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                            <span>Preview PDF</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleExportPdf()}
+                            className="w-full px-3 py-1.5 text-left flex items-center gap-2 text-[var(--ink)] hover:bg-[var(--surface-hover)] whitespace-nowrap"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                            <span>PDF Report</span>
+                          </button>
+                        </>
                       )}
                       {canExportSpreadsheet && (
                         <>
@@ -541,6 +549,27 @@ export function CopilotAssistantTurn({
 
             <span className="ml-auto text-[10px] opacity-70">{message.timestamp}</span>
           </div>
+        )}
+
+        {/* Draggable PDF Report Preview */}
+        {pdfPreview && (
+          <DraggablePreviewModal
+            open
+            onClose={() => setPdfPreview(null)}
+            title={response?.reportTitle || 'PDF Report Preview'}
+            icon={<FileText className="w-4 h-4 text-rose-500" />}
+            widthClass="max-w-3xl"
+            heightClass="h-[620px]"
+            flushBody
+          >
+            <PdfPreviewRenderer
+              blob={pdfPreview.blob}
+              filename={pdfPreview.filename}
+              title={response?.reportTitle || 'PDF Report Preview'}
+              heightClass="flex-1 min-h-0"
+              frameless
+            />
+          </DraggablePreviewModal>
         )}
 
         {/* Collapsible Sources */}

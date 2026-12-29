@@ -225,7 +225,7 @@ public sealed partial class HrmsAiController(
         var prompt =
             "Extract all hospital staff/employees from the text below and return ONLY a valid JSON array " +
             "of objects with keys: name (string), dept (one of Medical, Nursing, Pharmacy, Laboratory, Radiology, Admin, Support), " +
-            "role (string), shift (Day or Night), gross (number, monthly salary in INR). " +
+            "role (string), shift (Day or Night), gross (number, monthly salary in USD). " +
             "If shift is missing use Day. If salary is missing use 6500. Do not include markdown fences.\n\n" +
             request.RawText;
 

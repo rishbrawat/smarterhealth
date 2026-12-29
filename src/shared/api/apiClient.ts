@@ -164,7 +164,7 @@ function parseSseFilename(contentDisposition: string | null, fallback: string): 
   return match?.[2]?.trim() || fallback;
 }
 
-function sanitizeDownloadName(title: string, ext: 'md' | 'json' | 'csv'): string {
+function sanitizeDownloadName(title: string, ext: 'md' | 'json' | 'csv' | 'xlsx' | 'pdf'): string {
   const cleaned = title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -824,6 +824,104 @@ export const apiClient = {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     return { filename, rowCount };
+  },
+
+  fetchCopilotBulkDataPreview: async (payload: {
+    dataset: string;
+    format: 'csv' | 'json' | 'xlsx' | 'pdf';
+    conversationId?: string;
+  }): Promise<
+    | { kind: 'csv'; filename: string; rowCount: number | null; text: string }
+    | { kind: 'json'; filename: string; rowCount: number | null; text: string }
+    | {
+        kind: 'xlsx';
+        filename: string;
+        rowCount: number;
+        columns: string[];
+        rows: string[][];
+        rawPayload: {
+          dataset: string;
+          exportedAtUtc: string;
+          role: string;
+          rowCount: number;
+          columns: string[];
+          rows: string[][];
+        };
+      }
+    | { kind: 'pdf'; filename: string; rowCount: number; blob: Blob }
+  > => {
+    const response = await fetchWithAuthRetry('/api/ai/copilot/export-bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') ?? '';
+      const errData = contentType.includes('application/json')
+        ? await response.json().catch(() => null)
+        : null;
+      const message =
+        (errData && typeof errData.error === 'string' && errData.error) ||
+        (errData && typeof errData.detail === 'string' && errData.detail) ||
+        `Preview failed (${response.status})`;
+      throw new Error(message);
+    }
+
+    const rowCountHeader = response.headers.get('x-export-row-count');
+    const rowCount =
+      rowCountHeader !== null && /^\d+$/.test(rowCountHeader.trim())
+        ? Number.parseInt(rowCountHeader.trim(), 10)
+        : null;
+
+    if (payload.format === 'pdf' || payload.format === 'xlsx') {
+      const envelope = (await response.json()) as {
+        dataset: string;
+        exportedAtUtc: string;
+        role: string;
+        rowCount: number;
+        columns?: string[];
+        rows?: string[][];
+      };
+      const datasetPayload = {
+        dataset: envelope.dataset || payload.dataset,
+        exportedAtUtc: envelope.exportedAtUtc || new Date().toISOString(),
+        role: envelope.role || 'User',
+        rowCount: envelope.rowCount ?? rowCount ?? 0,
+        columns: envelope.columns ?? [],
+        rows: envelope.rows ?? [],
+      };
+      if (payload.format === 'pdf') {
+        const exporters = await import('../../features/ai/utils/aiExporters');
+        const { blob, filename } = exporters.buildBulkDatasetPdfBlob(datasetPayload);
+        return { kind: 'pdf', filename, rowCount: datasetPayload.rowCount, blob };
+      }
+      const filename = sanitizeDownloadName(`${datasetPayload.dataset}-export`, 'xlsx');
+      return {
+        kind: 'xlsx',
+        filename,
+        rowCount: datasetPayload.rowCount,
+        columns: datasetPayload.columns,
+        rows: datasetPayload.rows,
+        rawPayload: datasetPayload,
+      };
+    }
+
+    const text = await response.text();
+    const fallbackName = sanitizeDownloadName(`${payload.dataset}-export`, payload.format);
+    const filename = parseSseFilename(
+      response.headers.get('content-disposition'),
+      fallbackName
+    );
+    if (payload.format === 'json') {
+      let formatted = text;
+      try {
+        formatted = JSON.stringify(JSON.parse(text), null, 2);
+      } catch {
+        // Keep raw JSON text if formatting fails
+      }
+      return { kind: 'json', filename, rowCount, text: formatted };
+    }
+    return { kind: 'csv', filename, rowCount, text };
   },
 
   getCopilotAudit: (limit?: number, signal?: AbortSignal) =>

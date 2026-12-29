@@ -58,4 +58,22 @@ public sealed class User : AggregateRoot
             UpdatedAt = now
         };
     }
+
+    /// <summary>Updates the user's assigned role and optionally updates their department.</summary>
+    public void ChangeRole(int roleId, string? department = null, bool updateDepartment = false)
+    {
+        RoleId = roleId;
+        if (updateDepartment)
+        {
+            Department = string.IsNullOrWhiteSpace(department) ? null : department.Trim();
+        }
+        UpdatedAt = DateTime.UtcNow;
+    }
+
+    /// <summary>Activates or deactivates the user account.</summary>
+    public void SetActive(bool isActive)
+    {
+        IsActive = isActive;
+        UpdatedAt = DateTime.UtcNow;
+    }
 }

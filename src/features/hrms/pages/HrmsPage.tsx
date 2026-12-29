@@ -516,8 +516,11 @@ export function HrmsPage() {
           payMonth={payMonth}
           payrollStatuses={payrollStatuses}
           punch={punch}
+          currentUserId={user?.userId}
           onPunch={(action) => void handlePunch(action)}
           onOpenPayroll={() => setActiveTab('payroll')}
+          onOpenAttendance={() => setActiveTab('attendance')}
+          onCycleAttendance={(empId, dateStr) => void handleCycleAttendance(empId, dateStr)}
         />
       )}
 
@@ -577,7 +580,7 @@ export function HrmsPage() {
           onUpdateConfig={(patch) => {
             const next = { ...salaryConfig, ...patch };
             if (next.basic + next.hra > 100) {
-              toast.error('Basic + HRA cannot exceed 100% — special allowance cannot be negative.');
+              toast.error('Base Pay + Housing / Benefits cannot exceed 100% — differential / stipend cannot be negative.');
               return;
             }
             setSalaryConfig(next);

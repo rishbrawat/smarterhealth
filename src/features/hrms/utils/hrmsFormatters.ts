@@ -8,10 +8,6 @@ export function roundMoney(value: number): number {
   return rounded === 0 ? 0 : rounded;
 }
 
-export function formatInr(amount: number): string {
-  return formatUsd(amount);
-}
-
 export function daysInMonth(month: string): number {
   const [year, m] = month.split('-').map(Number);
   return new Date(year, m, 0).getDate();

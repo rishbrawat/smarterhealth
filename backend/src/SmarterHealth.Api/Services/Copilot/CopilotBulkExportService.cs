@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using SmarterHealth.Application.Abstractions;
 using SmarterHealth.Application.Abstractions.Hrms;
 
@@ -20,8 +21,10 @@ public sealed partial class CopilotBulkExportService(
     IHrmsLeaveRepository hrmsLeaves,
     IHrmsAttendanceRepository hrmsAttendance,
     IHrmsPayrollRepository hrmsPayroll,
-    ICurrentUserService currentUser)
+    ICurrentUserService currentUser,
+    IConfiguration configuration)
 {
+    private readonly byte[] _refKey = CopilotReferenceIdFormatter.ResolveKey(configuration);
     /// <summary>Generated bulk export file artifact ready for HTTP download and auditing.</summary>
     public sealed record BulkExportArtifact(
         string Dataset,
@@ -127,14 +130,14 @@ public sealed partial class CopilotBulkExportService(
 
                 string[] cols =
                 [
-                    "patientId", "mrn", "firstName", "middleName", "lastName", "dateOfBirth", "gender",
+                    "mrn", "firstName", "middleName", "lastName", "dateOfBirth", "gender",
                     "phone", "email", "bloodGroup", "allergies", "city", "stateProvince", "postalCode",
                     "country", "primaryInsuranceProvider", "insurancePolicyNumber", "registrationSource",
                     "isActive", "createdAt", "updatedAt"
                 ];
                 var rows = patients.Select(p => (IReadOnlyList<object?>)
                 [
-                    p.PatientId, p.MRN, p.FirstName, p.MiddleName, p.LastName, p.DateOfBirth, p.Gender,
+                    p.MRN, p.FirstName, p.MiddleName, p.LastName, p.DateOfBirth, p.Gender,
                     p.Contact.Phone, p.Contact.Email, p.BloodGroup, p.Allergies, p.ResidentialAddress.City,
                     p.ResidentialAddress.StateProvince, p.ResidentialAddress.PostalCode, p.ResidentialAddress.Country,
                     p.Insurance.PrimaryProvider, p.Insurance.PolicyNumber, p.RegistrationSource,
@@ -142,7 +145,7 @@ public sealed partial class CopilotBulkExportService(
                 ]).ToList();
                 var json = patients.Select(p => new
                 {
-                    p.PatientId, p.MRN, p.FirstName, p.MiddleName, p.LastName,
+                    p.MRN, p.FirstName, p.MiddleName, p.LastName,
                     dateOfBirth = p.DateOfBirth.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     p.Gender, phone = p.Contact.Phone, email = p.Contact.Email,
                     p.BloodGroup, p.Allergies,
@@ -168,7 +171,7 @@ public sealed partial class CopilotBulkExportService(
 
                 string[] cols =
                 [
-                    "preAuthId", "referenceNumber", "patientId", "patientMrn", "patientName",
+                    "referenceNumber", "patientMrn", "patientName",
                     "insuranceProvider", "policyNumber", "requestingPhysician", "facilityName",
                     "diagnosisCode", "diagnosisDescription", "procedureCode", "procedureDescription",
                     "requestedServiceDate", "urgencyLevel", "estimatedCost", "status",
@@ -176,7 +179,7 @@ public sealed partial class CopilotBulkExportService(
                 ];
                 var rows = items.Select(x => (IReadOnlyList<object?>)
                 [
-                    x.pa.PreAuthId, x.pa.ReferenceNumber, x.pa.PatientId, x.MRN, x.PatientName,
+                    x.pa.ReferenceNumber, x.MRN, x.PatientName,
                     x.pa.InsuranceProvider, x.pa.PolicyNumber, x.pa.RequestingPhysician, x.pa.FacilityName,
                     x.pa.DiagnosisCode, x.pa.DiagnosisDescription, x.pa.ProcedureCode, x.pa.ProcedureDescription,
                     x.pa.RequestedServiceDate, x.pa.UrgencyLevel, x.pa.EstimatedCost, x.pa.Status,
@@ -184,7 +187,7 @@ public sealed partial class CopilotBulkExportService(
                 ]).ToList();
                 var json = items.Select(x => new
                 {
-                    x.pa.PreAuthId, x.pa.ReferenceNumber, x.pa.PatientId, patientMrn = x.MRN, patientName = x.PatientName,
+                    x.pa.ReferenceNumber, patientMrn = x.MRN, patientName = x.PatientName,
                     x.pa.InsuranceProvider, x.pa.PolicyNumber, x.pa.RequestingPhysician, x.pa.FacilityName,
                     x.pa.DiagnosisCode, x.pa.DiagnosisDescription, x.pa.ProcedureCode, x.pa.ProcedureDescription,
                     requestedServiceDate = x.pa.RequestedServiceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -202,14 +205,14 @@ public sealed partial class CopilotBulkExportService(
                     .OrderBy(u => u.Email)
                     .ToListAsync(ct);
 
-                string[] cols = ["userId", "fullName", "email", "role", "department", "isActive", "createdAt"];
+                string[] cols = ["userRef", "fullName", "email", "role", "department", "isActive", "createdAt"];
                 var rows = users.Select(u => (IReadOnlyList<object?>)
                 [
-                    u.UserId, u.FullName, u.Email, u.Role.RoleName, u.Department, u.IsActive, AsUtc(u.CreatedAt)
+                    FormatUserRef(u.UserId), u.FullName, u.Email, u.Role.RoleName, u.Department, u.IsActive, AsUtc(u.CreatedAt)
                 ]).ToList();
                 var json = users.Select(u => new
                 {
-                    u.UserId, u.FullName, u.Email, role = u.Role.RoleName,
+                    userRef = FormatUserRef(u.UserId), u.FullName, u.Email, role = u.Role.RoleName,
                     u.Department, u.IsActive, createdAt = AsUtc(u.CreatedAt)
                 }).ToList();
                 return (cols, rows, json);
@@ -218,14 +221,14 @@ public sealed partial class CopilotBulkExportService(
             case "hrms_employees":
             {
                 var emps = await hrmsEmployees.GetActiveEmployeesAsync(ct);
-                string[] cols = ["employeeId", "employeeCode", "fullName", "departmentName", "roleTitle", "shiftType", "monthlyGross", "isActive", "createdAt"];
+                string[] cols = ["employeeCode", "fullName", "departmentName", "roleTitle", "shiftType", "monthlyGross", "isActive", "createdAt"];
                 var rows = emps.Select(e => (IReadOnlyList<object?>)
                 [
-                    e.EmployeeId, e.EmployeeCode, e.FullName, e.DepartmentName, e.RoleTitle, e.ShiftType, e.MonthlyGross, e.IsActive, AsUtc(e.CreatedAt)
+                    e.EmployeeCode, e.FullName, e.DepartmentName, e.RoleTitle, e.ShiftType, e.MonthlyGross, e.IsActive, AsUtc(e.CreatedAt)
                 ]).ToList();
                 var json = emps.Select(e => new
                 {
-                    e.EmployeeId, e.EmployeeCode, e.FullName, e.DepartmentName, e.RoleTitle, e.ShiftType, e.MonthlyGross, e.IsActive,
+                    e.EmployeeCode, e.FullName, e.DepartmentName, e.RoleTitle, e.ShiftType, e.MonthlyGross, e.IsActive,
                     createdAt = AsUtc(e.CreatedAt)
                 }).ToList();
                 return (cols, rows, json);
@@ -234,14 +237,14 @@ public sealed partial class CopilotBulkExportService(
             case "hrms_leaves":
             {
                 var leaves = await hrmsLeaves.GetLeavesAsync(top: null, ct);
-                string[] cols = ["leaveRequestId", "employeeCode", "employeeName", "leaveType", "fromDate", "toDate", "reason", "status", "createdAt"];
+                string[] cols = ["leaveRef", "employeeCode", "employeeName", "leaveType", "fromDate", "toDate", "reason", "status", "createdAt"];
                 var rows = leaves.Select(l => (IReadOnlyList<object?>)
                 [
-                    l.LeaveRequestId, l.EmployeeCode, l.EmployeeName, l.LeaveType, l.FromDate, l.ToDate, l.Reason, l.Status, AsUtc(l.CreatedAt)
+                    FormatLeaveRef(l.LeaveRequestId), l.EmployeeCode, l.EmployeeName, l.LeaveType, l.FromDate, l.ToDate, l.Reason, l.Status, AsUtc(l.CreatedAt)
                 ]).ToList();
                 var json = leaves.Select(l => new
                 {
-                    l.LeaveRequestId, l.EmployeeCode, l.EmployeeName, l.LeaveType,
+                    leaveRef = FormatLeaveRef(l.LeaveRequestId), l.EmployeeCode, l.EmployeeName, l.LeaveType,
                     fromDate = l.FromDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     toDate = l.ToDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     l.Reason, l.Status, createdAt = AsUtc(l.CreatedAt)
@@ -252,17 +255,17 @@ public sealed partial class CopilotBulkExportService(
             case "hrms_attendance":
             {
                 var records = await hrmsAttendance.GetAttendanceAsync(null, null, ct);
-                string[] cols = ["attendanceId", "employeeCode", "attendanceDate", "status", "checkInTime", "checkOutTime", "hoursWorked", "isLate", "isManual"];
+                string[] cols = ["attendanceRef", "employeeCode", "attendanceDate", "status", "checkInTime", "checkOutTime", "hoursWorked", "isLate", "isManual"];
                 var rows = records.Select(r => (IReadOnlyList<object?>)
                 [
-                    r.AttendanceId, r.EmployeeCode, r.AttendanceDate, r.Status,
+                    FormatAttendanceRef(r.AttendanceId), r.EmployeeCode, r.AttendanceDate, r.Status,
                     r.CheckInTime?.ToString("HH:mm", CultureInfo.InvariantCulture),
                     r.CheckOutTime?.ToString("HH:mm", CultureInfo.InvariantCulture),
                     r.HoursWorked, r.IsLate, r.IsManual
                 ]).ToList();
                 var json = records.Select(r => new
                 {
-                    r.AttendanceId, r.EmployeeCode,
+                    attendanceRef = FormatAttendanceRef(r.AttendanceId), r.EmployeeCode,
                     attendanceDate = r.AttendanceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     r.Status,
                     checkInTime = r.CheckInTime?.ToString("HH:mm", CultureInfo.InvariantCulture),
@@ -385,6 +388,15 @@ public sealed partial class CopilotBulkExportService(
 
         return s;
     }
+
+    private string FormatUserRef(Guid userId) =>
+        CopilotReferenceIdFormatter.Format("USR", "user", userId.ToString("N"), _refKey);
+
+    private string FormatLeaveRef(int leaveRequestId) =>
+        CopilotReferenceIdFormatter.Format("LV", "leave", leaveRequestId.ToString(CultureInfo.InvariantCulture), _refKey);
+
+    private string FormatAttendanceRef(int attendanceId) =>
+        CopilotReferenceIdFormatter.Format("ATT", "attendance", attendanceId.ToString(CultureInfo.InvariantCulture), _refKey);
 
     /// <summary>Computes a lowercase hexadecimal SHA-256 digest of the supplied bytes.</summary>
     public static string ComputeSha256Hex(byte[] bytes) =>

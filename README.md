@@ -14,8 +14,8 @@ SmarterHealth is a full-stack healthcare operations and hospital HRMS practice a
 - **Doctor Overview (`/doctor`):** Clinical view of patient records and pre-authorization statuses.
 - **Patient Portal (`/patient-portal`):** Self-service view for patients to inspect their registered profile and coverage details.
 - **Admin Users (`/admin/users`):** Administrative oversight of registered user accounts and roles.
-- **HRMS Suite (`/hrms`):** Staff directory, daily attendance tracking, leave request approvals, monthly payroll workflow (draft → locked → approved → paid) with amounts in **INR (`₹`)**, and AI-assisted HRMS helpers.
-- **Scopilot (`/scopilot` & global drawer):** Role-scoped AI operations copilot available as a full workspace at `/scopilot` (accessible to `FrontDesk`, `Admin`, `Doctor`, and `Patient`) and as a slide-out `GlobalAiCopilot` drawer (`Cmd/Ctrl + J`) on other routes. Includes conversation history, persistent memories, slash commands, approval-gated action proposals with audit logging, CSV/report exports, and INR (`₹`) currency alignment across HRMS payroll, employee compensation, and pre-authorization costs (with Scopilot safety guardrails blocking salary modifications).
+- **HRMS Suite (`/hrms`):** Staff directory, daily attendance tracking, leave request approvals, monthly US payroll workflow (draft → locked → approved → paid) with amounts in **USD (`$`)** covering Base Pay, Housing / Benefits Allowance, Differential / Stipend, Social Security (6.2%), Medicare (1.45%), State / Benefits deduction, Federal income tax ($15,000 standard deduction), and Unpaid Leave, plus AI-assisted HRMS helpers.
+- **Scopilot (`/scopilot` & global drawer):** Role-scoped AI operations copilot available as a full workspace at `/scopilot` (accessible to `FrontDesk`, `Admin`, `Doctor`, and `Patient`) and as a slide-out `GlobalAiCopilot` drawer (`Cmd/Ctrl + J`) on other routes. Includes conversation history, persistent memories, slash commands, approval-gated action proposals with audit logging, CSV/report exports, and USD (`$`) currency alignment across HRMS payroll, employee compensation, and pre-authorization costs (with Scopilot safety guardrails blocking both salary increases and decreases).
 
 ## Tech Stack
 
@@ -57,7 +57,7 @@ smarterhealth/
 
 - **Honest SSE Streaming Modes:** Plain-Markdown Scopilot turns stream live token deltas from Gemini (`streamMode: "live"`). Structured JSON turns (charts, tables, slides, and action proposals) use chunked replay after completion (`streamMode: "structured"`), and slash/restriction/fallback turns emit deterministic responses.
 - **Weighted Lexical SQL Retrieval:** Scopilot grounds answers using query-aware weighted lexical SQL retrieval (exact/whole-word matching, mild rarity weighting, and stopword filtering) scoped to the signed-in user's role — no embeddings or vector database are used.
-- **INR (`₹`) Currency Alignment:** Employee salaries, HRMS payroll figures, pre-authorization estimates/costs, and exported tables consistently use **INR (`₹`)**. Scopilot parses common currency decorators (`₹`, `INR`, `Rs.`, `Rs`, `$`, commas) while enforcing INR safety caps and blocking salary modifications through Scopilot.
+- **USD (`$`) Currency Alignment:** Employee salaries, HRMS US payroll figures, pre-authorization estimates/costs, and exported tables consistently use **USD (`$`)**. Scopilot parses `$`, `USD`, and commas (rejecting non-USD currency tokens), enforces USD safety caps (`$250,000`/month on Scopilot employee creation), and blocks both salary increases and decreases through Scopilot.
 - **Endpoint Rate Limits:**
   - Global limiter: **180 req/min** per IP (fixed window)
   - `auth`: **20 req/min** per IP (fixed window)

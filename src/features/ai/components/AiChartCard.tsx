@@ -17,9 +17,6 @@ function formatValue(val: number, unit?: string | null): string {
   if (unit?.toUpperCase() === 'USD' || unit === '$') {
     return `$${Math.round(safe).toLocaleString('en-US')}`;
   }
-  if (unit?.toUpperCase() === 'INR' || unit === '₹') {
-    return `₹${Math.round(safe).toLocaleString('en-IN')}`;
-  }
   if (Math.abs(safe) >= 1000) {
     return Math.round(safe).toLocaleString('en-US');
   }
@@ -27,7 +24,7 @@ function formatValue(val: number, unit?: string | null): string {
 }
 
 function formatCompact(val: number, unit?: string | null): string {
-  const prefix = unit?.toUpperCase() === 'USD' || unit === '$' ? '$' : unit?.toUpperCase() === 'INR' || unit === '₹' ? '₹' : '';
+  const prefix = unit?.toUpperCase() === 'USD' || unit === '$' ? '$' : '';
   const abs = Math.abs(val);
   if (abs >= 1_000_000) return `${prefix}${(val / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
   if (abs >= 1_000) return `${prefix}${(val / 1_000).toFixed(1).replace(/\.0$/, '')}k`;

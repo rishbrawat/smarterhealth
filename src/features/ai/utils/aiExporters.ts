@@ -1,8 +1,9 @@
-import { jsPDF } from 'jspdf';
 import PptxGenJS from 'pptxgenjs';
 import * as XLSX from 'xlsx';
 import { escapeCsvCell } from '../../../shared/utils/csvExport';
 import type { CopilotResponse } from '../types';
+import { createRichBulkDatasetPdfDoc } from './pdf/bulkDatasetPdfBuilder';
+import { createRichCopilotPdfDoc } from './pdf/copilotPdfBuilder';
 
 const EXCEL_MAX_CELL_LENGTH = 32767;
 
@@ -15,30 +16,6 @@ function slugify(title: string | null | undefined): string {
       .slice(0, 48)
       .replace(/-+$/g, '') || 'smarterhealth-report'
   );
-}
-
-/**
- * Normalizes characters that jsPDF's built-in Helvetica (WinAnsi) font cannot render cleanly,
- * while preserving readable punctuation, line breaks, and standard Latin-1 characters.
- */
-function sanitizePdfText(value: unknown, singleLine = false): string {
-  let text = String(value ?? '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(/\u00a0/g, ' ')
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .replace(/[→⇒➔]/g, '->')
-    .replace(/[←⇐]/g, '<-')
-    .replace(/[✓✔]/g, '[OK]')
-    .replace(/[✕✖✗]/g, '[X]')
-    .replace(/₹/g, 'INR ')
-    .replace(/[≥]/g, '>=')
-    .replace(/[≤]/g, '<=')
-    .replace(/[≠]/g, '!=');
-  if (singleLine) {
-    text = text.replace(/\s+/g, ' ').trim();
-  }
-  return text;
 }
 
 function truncateExcelCell(value: unknown): string | number {
@@ -68,244 +45,14 @@ function uniqueSheetName(raw: string | null | undefined, fallback: string, used:
   return candidate;
 }
 
-function maxFinite(values: number[]): number {
-  let max = 1;
-  for (const v of values) {
-    if (Number.isFinite(v) && v > max) {
-      max = v;
-    }
-  }
-  return max;
-}
-
-function formatSafeTimestamp(iso: string | null | undefined): string {
-  if (!iso) return new Date().toLocaleString();
-  const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? new Date().toLocaleString() : parsed.toLocaleString();
+export function buildCopilotPdfBlob(res: CopilotResponse): { blob: Blob; filename: string } {
+  const { doc, filename } = createRichCopilotPdfDoc(res);
+  return { blob: doc.output('blob'), filename };
 }
 
 export function exportCopilotPdf(res: CopilotResponse): void {
-  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 44;
-  const contentWidth = pageWidth - margin * 2;
-  const sources = Array.isArray(res.sources) ? res.sources : [];
-  const charts = Array.isArray(res.charts) ? res.charts : [];
-  const slides = Array.isArray(res.slides) ? res.slides : [];
-  const titleText = sanitizePdfText(res.reportTitle || 'Scopilot Report', true) || 'Scopilot Report';
-
-  // Header banner sized cleanly for wrapped long titles
-  doc.setFontSize(17);
-  const wrappedTitle = (doc.splitTextToSize(titleText, contentWidth) as string[]).slice(0, 3);
-  const headerHeight = Math.max(74, 48 + wrappedTitle.length * 20);
-  doc.setFillColor(18, 59, 44);
-  doc.rect(0, 0, pageWidth, headerHeight, 'F');
-  doc.setTextColor(210, 228, 220);
-  doc.setFontSize(10);
-  doc.text('SMARTERHEALTH SCOPILOT REPORT', margin, 28);
-  doc.setTextColor(255, 255, 255);
-  doc.setFontSize(17);
-  wrappedTitle.forEach((line, idx) => {
-    doc.text(line, margin, 52 + idx * 20);
-  });
-
-  let y = headerHeight + 24;
-
-  const ensureSpace = (needed: number) => {
-    if (y + needed > pageHeight - 44) {
-      doc.addPage();
-      y = 48;
-    }
-  };
-
-  // Sources line (wrapped for long lists)
-  doc.setTextColor(80, 90, 86);
-  doc.setFontSize(9);
-  const sourcesRaw =
-    sources.length > 0
-      ? `Sources: ${sources.map((s) => `${sanitizePdfText(s.label, true)} (${s.count})`).join(' · ')}`
-      : `Generated ${new Date().toLocaleDateString()}`;
-  const sourceLines = doc.splitTextToSize(sourcesRaw, contentWidth) as string[];
-  for (const line of sourceLines) {
-    ensureSpace(12);
-    doc.text(line, margin, y);
-    y += 12;
-  }
-  y += 10;
-
-  // Executive Summary
-  ensureSpace(32);
-  doc.setTextColor(20, 28, 25);
-  doc.setFontSize(12);
-  doc.text('Summary', margin, y);
-  y += 16;
-
-  doc.setFontSize(10);
-  doc.setTextColor(45, 52, 49);
-  const summaryBody = sanitizePdfText(res.reply).trim() || 'No summary text provided.';
-  const replyLines = doc.splitTextToSize(summaryBody, contentWidth) as string[];
-  for (const line of replyLines) {
-    ensureSpace(14);
-    doc.text(line, margin, y);
-    y += 14;
-  }
-  y += 12;
-
-  // Charts as structured numeric bars inside PDF
-  for (const chart of charts) {
-    ensureSpace(56);
-    doc.setTextColor(20, 28, 25);
-    doc.setFontSize(11);
-    const chartTitleLines = doc.splitTextToSize(
-      sanitizePdfText(chart.title || 'Chart', true),
-      contentWidth
-    ) as string[];
-    for (const line of chartTitleLines) {
-      ensureSpace(14);
-      doc.text(line, margin, y);
-      y += 14;
-    }
-
-    const labels = Array.isArray(chart.labels) ? chart.labels : [];
-    const values = Array.isArray(chart.values) ? chart.values : [];
-    const count = Math.min(labels.length, values.length);
-    if (count === 0) {
-      ensureSpace(16);
-      doc.setFontSize(9);
-      doc.setTextColor(100, 110, 106);
-      doc.text('No data points available.', margin, y);
-      y += 20;
-      continue;
-    }
-
-    const numericValues = values.slice(0, count).map((v) => (Number.isFinite(v) ? v : 0));
-    const maxVal = maxFinite(numericValues);
-    const maxBarWidth = Math.max(40, contentWidth - 210);
-    doc.setFontSize(9);
-    for (let i = 0; i < count; i++) {
-      ensureSpace(18);
-      const label = sanitizePdfText(labels[i], true).slice(0, 26);
-      const val = numericValues[i];
-      const barWidth = val > 0 ? Math.max(4, (val / maxVal) * maxBarWidth) : 0;
-      doc.setTextColor(60, 70, 66);
-      doc.text(label, margin, y);
-      if (barWidth > 0) {
-        doc.setFillColor(31, 111, 84);
-        doc.rect(margin + 140, y - 8, barWidth, 10, 'F');
-      }
-      doc.setTextColor(20, 28, 25);
-      const valueText = `${val}${chart.unit ? ` ${sanitizePdfText(chart.unit, true)}` : ''}`;
-      doc.text(valueText, margin + 146 + barWidth, y);
-      y += 16;
-    }
-    y += 10;
-  }
-
-  // Table
-  if (res.table && Array.isArray(res.table.columns) && res.table.columns.length > 0) {
-    ensureSpace(60);
-    doc.setTextColor(20, 28, 25);
-    doc.setFontSize(11);
-    const tableTitleLines = doc.splitTextToSize(
-      sanitizePdfText(res.table.title || 'Data Table', true),
-      contentWidth
-    ) as string[];
-    for (const line of tableTitleLines) {
-      ensureSpace(14);
-      doc.text(line, margin, y);
-      y += 14;
-    }
-    y += 2;
-
-    const columns = res.table.columns;
-    const rows = Array.isArray(res.table.rows) ? res.table.rows : [];
-    const colCount = columns.length;
-    const colWidth = contentWidth / colCount;
-    const maxChars = Math.max(6, Math.floor((colWidth - 8) / 4.4));
-
-    doc.setFillColor(235, 240, 237);
-    doc.rect(margin, y - 10, contentWidth, 18, 'F');
-    doc.setFontSize(8.5);
-    doc.setTextColor(20, 28, 25);
-    columns.forEach((col, i) => {
-      doc.text(sanitizePdfText(col, true).slice(0, maxChars), margin + i * colWidth + 4, y + 2);
-    });
-    y += 16;
-
-    if (rows.length === 0) {
-      ensureSpace(16);
-      doc.setFontSize(8.5);
-      doc.setTextColor(100, 110, 106);
-      doc.text('No rows available.', margin + 4, y);
-      y += 16;
-    } else {
-      const maxPdfRows = 30;
-      for (const rawRow of rows.slice(0, maxPdfRows)) {
-        ensureSpace(16);
-        const row = Array.isArray(rawRow) ? rawRow : [];
-        doc.setTextColor(50, 58, 55);
-        for (let i = 0; i < colCount; i++) {
-          doc.text(
-            sanitizePdfText(row[i], true).slice(0, maxChars),
-            margin + i * colWidth + 4,
-            y
-          );
-        }
-        y += 14;
-      }
-      if (rows.length > maxPdfRows) {
-        ensureSpace(16);
-        doc.setFontSize(8);
-        doc.setTextColor(100, 110, 106);
-        doc.text(
-          `Showing first ${maxPdfRows} of ${rows.length} rows. Export Excel (.xlsx) or CSV for all rows.`,
-          margin,
-          y
-        );
-        y += 14;
-      }
-    }
-    y += 10;
-  }
-
-  // Slide highlights
-  if (slides.length > 0) {
-    ensureSpace(50);
-    doc.setTextColor(20, 28, 25);
-    doc.setFontSize(11);
-    doc.text('Key Highlights', margin, y);
-    y += 16;
-    doc.setFontSize(9.5);
-    doc.setTextColor(45, 52, 49);
-    for (const slide of slides) {
-      ensureSpace(28);
-      const slideTitleLines = doc.splitTextToSize(
-        sanitizePdfText(slide.title || 'Slide', true),
-        contentWidth
-      ) as string[];
-      for (const line of slideTitleLines) {
-        ensureSpace(13);
-        doc.text(line, margin, y);
-        y += 13;
-      }
-      const bullets = Array.isArray(slide.bullets) ? slide.bullets : [];
-      for (const b of bullets) {
-        const lines = doc.splitTextToSize(
-          `• ${sanitizePdfText(b, true)}`,
-          contentWidth - 16
-        ) as string[];
-        for (const l of lines) {
-          ensureSpace(12);
-          doc.text(l, margin + 10, y);
-          y += 12;
-        }
-      }
-      y += 6;
-    }
-  }
-
-  doc.save(`${slugify(res.reportTitle)}.pdf`);
+  const { doc, filename } = createRichCopilotPdfDoc(res);
+  doc.save(filename);
 }
 
 export async function exportCopilotPptx(res: CopilotResponse): Promise<void> {
@@ -737,132 +484,16 @@ export function exportBulkDatasetXlsx(payload: BulkDatasetExportPayload): string
   return filename;
 }
 
+export function buildBulkDatasetPdfBlob(payload: BulkDatasetExportPayload): {
+  blob: Blob;
+  filename: string;
+} {
+  const { doc, filename } = createRichBulkDatasetPdfDoc(payload);
+  return { blob: doc.output('blob'), filename };
+}
+
 export function exportBulkDatasetPdf(payload: BulkDatasetExportPayload): string {
-  const columns = Array.isArray(payload.columns) ? payload.columns : [];
-  const rows = Array.isArray(payload.rows) ? payload.rows : [];
-  const landscape = columns.length > 6;
-  const doc = new jsPDF({
-    orientation: landscape ? 'landscape' : 'portrait',
-    unit: 'pt',
-    format: 'a4',
-  });
-
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 32;
-  const contentWidth = pageWidth - margin * 2;
-  const visibleCols = Math.min(columns.length, landscape ? 10 : 7);
-  const headers = columns.slice(0, visibleCols).map((c) => sanitizePdfText(formatBulkHeader(c), true));
-  const colWidth = contentWidth / Math.max(visibleCols, 1);
-  const datasetLabel = sanitizePdfText(formatBulkHeader(payload.dataset || 'Dataset'), true) || 'Dataset';
-  const rowCountLabel = (Number.isFinite(payload.rowCount) ? payload.rowCount : rows.length).toLocaleString();
-  const formattedTime = formatSafeTimestamp(payload.exportedAtUtc);
-  const roleLabel = sanitizePdfText(payload.role || 'User', true);
-
-  const drawHeader = (pageNum: number) => {
-    doc.setFillColor(18, 59, 44);
-    doc.rect(0, 0, pageWidth, 56, 'F');
-    doc.setTextColor(210, 228, 220);
-    doc.setFontSize(9);
-    doc.text('SMARTERHEALTH BULK EXPORT', margin, 22);
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(14);
-    const titleMaxChars = landscape ? 56 : 34;
-    const rawHeading = `${datasetLabel} (${rowCountLabel} rows)`;
-    const heading =
-      rawHeading.length > titleMaxChars ? `${rawHeading.slice(0, titleMaxChars - 1)}…` : rawHeading;
-    doc.text(heading, margin, 42);
-    doc.setFontSize(8.5);
-    doc.setTextColor(210, 228, 220);
-    doc.text(`Page ${pageNum} · ${roleLabel} · ${formattedTime}`, pageWidth - margin, 42, {
-      align: 'right',
-    });
-  };
-
-  const drawTableHeader = (yPos: number) => {
-    doc.setFillColor(232, 239, 235);
-    doc.rect(margin, yPos - 10, contentWidth, 18, 'F');
-    doc.setTextColor(18, 59, 44);
-    doc.setFontSize(8);
-    const maxChars = Math.max(6, Math.floor((colWidth - 8) / 4.4));
-    headers.forEach((h, ci) => {
-      doc.text(h.slice(0, maxChars), margin + ci * colWidth + 4, yPos + 2);
-    });
-    return yPos + 18;
-  };
-
-  let pageNum = 1;
-  drawHeader(pageNum);
-  let y = 78;
-
-  if (visibleCols === 0) {
-    doc.setTextColor(100, 110, 106);
-    doc.setFontSize(10);
-    doc.text('No columns available for this export.', margin, y);
-  } else {
-    if (columns.length > visibleCols) {
-      doc.setTextColor(100, 110, 106);
-      doc.setFontSize(8);
-      doc.text(
-        `Showing first ${visibleCols} of ${columns.length} columns for print readability. Use Excel (.xlsx) or CSV for all columns.`,
-        margin,
-        y
-      );
-      y += 14;
-    }
-    y = drawTableHeader(y);
-
-    if (rows.length === 0) {
-      doc.setTextColor(100, 110, 106);
-      doc.setFontSize(9);
-      doc.text('No records found for this dataset.', margin + 4, y + 4);
-    } else {
-      doc.setFontSize(7.5);
-      const maxRows = Math.min(rows.length, 500);
-      const maxChars = Math.max(6, Math.floor((colWidth - 8) / 4.2));
-      for (let ri = 0; ri < maxRows; ri++) {
-        if (y > pageHeight - 36) {
-          doc.addPage();
-          pageNum += 1;
-          drawHeader(pageNum);
-          y = drawTableHeader(78);
-          doc.setFontSize(7.5);
-        }
-
-        if (ri % 2 === 1) {
-          doc.setFillColor(246, 248, 247);
-          doc.rect(margin, y - 9, contentWidth, 14, 'F');
-        }
-
-        doc.setTextColor(40, 48, 45);
-        const row = Array.isArray(rows[ri]) ? rows[ri] : [];
-        for (let ci = 0; ci < visibleCols; ci++) {
-          const cell = sanitizePdfText(row[ci], true).slice(0, maxChars);
-          doc.text(cell, margin + ci * colWidth + 4, y);
-        }
-        y += 14;
-      }
-
-      if (rows.length > maxRows) {
-        if (y > pageHeight - 36) {
-          doc.addPage();
-          pageNum += 1;
-          drawHeader(pageNum);
-          y = 78;
-        }
-        doc.setTextColor(90, 100, 96);
-        doc.setFontSize(8.5);
-        doc.text(
-          `... ${rows.length - maxRows} additional rows omitted from PDF preview. Download .xlsx or .csv for the complete dataset.`,
-          margin,
-          y + 8
-        );
-      }
-    }
-  }
-
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
-  const filename = `${slugify(payload.dataset || 'dataset')}-export-${stamp}.pdf`;
+  const { doc, filename } = createRichBulkDatasetPdfDoc(payload);
   doc.save(filename);
   return filename;
 }

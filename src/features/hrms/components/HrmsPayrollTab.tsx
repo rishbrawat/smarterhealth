@@ -12,7 +12,7 @@ import {
   type AttendanceOverrides,
   type PayrollBreakdown,
 } from '../utils/hrmsEngine';
-import { formatInr, formatMonthLabel } from '../utils/hrmsFormatters';
+import { formatUsd, formatMonthLabel } from '../utils/hrmsFormatters';
 
 interface HrmsPayrollTabProps {
   employees: HrmsEmployee[];
@@ -87,7 +87,7 @@ export function HrmsPayrollTab({
       : null;
 
   const handleExportCsv = () => {
-    const header = ['Emp ID', 'Name', 'Paid days', 'LOP', 'Earnings', 'Deductions', 'Net pay'];
+    const header = ['Emp ID', 'Name', 'Paid days', 'Unpaid days', 'Earnings', 'Deductions', 'Net pay'];
     const lines = rows.map((r) => [
       r.employee.id,
       `"${r.employee.name.replace(/"/g, '""')}"`,
@@ -203,30 +203,30 @@ export function HrmsPayrollTab({
         <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-4">
           <div className="text-xs text-[var(--ink-muted)]">Gross earnings</div>
           <div className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ink)]">
-            {formatInr(totals.earn)}
+            {formatUsd(totals.earn)}
           </div>
         </div>
         <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-4">
           <div className="text-xs text-[var(--ink-muted)]">Deductions</div>
           <div className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ink)]">
-            {formatInr(totals.ded)}
+            {formatUsd(totals.ded)}
           </div>
           <div className="mt-1 text-xs text-[var(--ink-secondary)]">
-            PF {formatInr(totals.pf)} · TDS {formatInr(totals.tds)}
+            SS {formatUsd(totals.pf)} · Fed Tax {formatUsd(totals.tds)}
           </div>
         </div>
         <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-4">
           <div className="text-xs text-[var(--ink-muted)]">Net payable</div>
           <div className="mt-1 text-2xl font-semibold tabular-nums text-[var(--accent)]">
-            {formatInr(totals.net)}
+            {formatUsd(totals.net)}
           </div>
         </div>
         <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-4">
-          <div className="text-xs text-[var(--ink-muted)]">Loss of pay</div>
+          <div className="text-xs text-[var(--ink-muted)]">Unpaid leave</div>
           <div className="mt-1 text-2xl font-semibold tabular-nums text-[var(--ink)]">
-            {formatInr(totals.lopAmt)}
+            {formatUsd(totals.lopAmt)}
           </div>
-          <div className="mt-1 text-xs text-[var(--ink-secondary)]">{totals.lopDays} LOP days</div>
+          <div className="mt-1 text-xs text-[var(--ink-secondary)]">{totals.lopDays} unpaid days</div>
         </div>
       </div>
 
@@ -238,13 +238,13 @@ export function HrmsPayrollTab({
               <tr>
                 <th className="px-4 py-2.5 text-left font-medium">Employee</th>
                 <th className="px-3 py-2.5 text-right font-medium">Paid days</th>
-                <th className="px-3 py-2.5 text-right font-medium">LOP</th>
+                <th className="px-3 py-2.5 text-right font-medium">Unpaid</th>
                 <th className="px-3 py-2.5 text-right font-medium">OT h</th>
                 <th className="px-3 py-2.5 text-right font-medium">Earnings</th>
-                <th className="px-3 py-2.5 text-right font-medium">PF</th>
-                <th className="px-3 py-2.5 text-right font-medium">ESI</th>
-                <th className="px-3 py-2.5 text-right font-medium">PT</th>
-                <th className="px-3 py-2.5 text-right font-medium">TDS</th>
+                <th className="px-3 py-2.5 text-right font-medium">SS</th>
+                <th className="px-3 py-2.5 text-right font-medium">Medicare</th>
+                <th className="px-3 py-2.5 text-right font-medium">State / Benefits</th>
+                <th className="px-3 py-2.5 text-right font-medium">Fed Tax</th>
                 <th className="px-3 py-2.5 text-right font-medium">Net pay</th>
                 <th className="px-3 py-2.5 text-left font-medium">Flag</th>
                 <th className="px-4 py-2.5 text-right font-medium" />
@@ -254,7 +254,7 @@ export function HrmsPayrollTab({
               {rows.map((r) => {
                 const flag =
                   r.attendance.lop >= 3
-                    ? 'High LOP'
+                    ? 'High Unpaid'
                     : r.attendance.late >= 4
                     ? 'Frequent late'
                     : '';
@@ -283,22 +283,22 @@ export function HrmsPayrollTab({
                       {r.attendance.ot}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ink)]">
-                      {formatInr(r.grossEarnings)}
+                      {formatUsd(r.grossEarnings)}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                      {formatInr(r.pf)}
+                      {formatUsd(r.pf)}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                      {formatInr(r.esi)}
+                      {formatUsd(r.esi)}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                      {formatInr(r.pt)}
+                      {formatUsd(r.pt)}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ink-secondary)]">
-                      {formatInr(r.tds)}
+                      {formatUsd(r.tds)}
                     </td>
                     <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-[var(--ink)]">
-                      {formatInr(r.netPay)}
+                      {formatUsd(r.netPay)}
                     </td>
                     <td className="px-3 py-2.5">
                       {flag && (
@@ -338,7 +338,7 @@ export function HrmsPayrollTab({
             <div className="flex items-start justify-between">
               <div>
                 <h3 className="text-base font-semibold text-[var(--ink)]">
-                  Smart Hospital Pvt. Ltd.
+                  SmarterHealth Medical Center
                 </h3>
                 <p className="text-xs text-[var(--ink-muted)]">
                   Payslip — {formatMonthLabel(payMonth)}
@@ -370,7 +370,7 @@ export function HrmsPayrollTab({
               </div>
               <div className="text-xs text-[var(--ink-secondary)] mt-0.5">
                 {selectedPayslip.employee.role}, {selectedPayslip.employee.dept} · Paid days{' '}
-                {selectedPayslip.attendance.paid}/{selectedPayslip.attendance.days} (LOP{' '}
+                {selectedPayslip.attendance.paid}/{selectedPayslip.attendance.days} (Unpaid{' '}
                 {selectedPayslip.attendance.lop})
               </div>
             </div>
@@ -382,40 +382,40 @@ export function HrmsPayrollTab({
                 </h4>
                 <div className="space-y-1.5 text-sm text-[var(--ink)]">
                   <div className="flex justify-between">
-                    <span className="text-[var(--ink-secondary)]">Basic</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.basic)}</span>
+                    <span className="text-[var(--ink-secondary)]">Base Pay</span>
+                    <span className="tabular-nums">{formatUsd(selectedPayslip.basic)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[var(--ink-secondary)]">HRA</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.hra)}</span>
+                    <span className="text-[var(--ink-secondary)]">Housing / Benefits</span>
+                    <span className="tabular-nums">{formatUsd(selectedPayslip.hra)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[var(--ink-secondary)]">Special allowance</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.special)}</span>
+                    <span className="text-[var(--ink-secondary)]">Differential / Stipend</span>
+                    <span className="tabular-nums">{formatUsd(selectedPayslip.special)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[var(--ink-secondary)]">
                       Overtime ({selectedPayslip.attendance.ot} h)
                     </span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.overtime)}</span>
+                    <span className="tabular-nums">{formatUsd(selectedPayslip.overtime)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[var(--ink-secondary)]">
-                      Night allowance ({selectedPayslip.attendance.nights})
+                      Night shift differential ({selectedPayslip.attendance.nights})
                     </span>
                     <span className="tabular-nums">
-                      {formatInr(selectedPayslip.nightAllowance)}
+                      {formatUsd(selectedPayslip.nightAllowance)}
                     </span>
                   </div>
                   {selectedPayslip.extraEarnings.map((x) => (
                     <div key={x.name} className="flex justify-between">
                       <span className="text-[var(--ink-secondary)]">{x.name}</span>
-                      <span className="tabular-nums">{formatInr(x.amount)}</span>
+                      <span className="tabular-nums">{formatUsd(x.amount)}</span>
                     </div>
                   ))}
                   <div className="flex justify-between border-t border-[var(--rule)] pt-2 font-semibold">
                     <span>Total Earnings</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.grossEarnings)}</span>
+                    <span className="tabular-nums">{formatUsd(selectedPayslip.grossEarnings)}</span>
                   </div>
                 </div>
               </div>
@@ -426,31 +426,31 @@ export function HrmsPayrollTab({
                 </h4>
                 <div className="space-y-1.5 text-sm text-[var(--ink)]">
                   <div className="flex justify-between">
-                    <span className="text-[var(--ink-secondary)]">Provident fund</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.pf)}</span>
+                    <span className="text-[var(--ink-secondary)]">Social Security</span>
+                    <span className="tabular-nums">{formatUsd(selectedPayslip.pf)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[var(--ink-secondary)]">ESI</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.esi)}</span>
+                    <span className="text-[var(--ink-secondary)]">Medicare</span>
+                    <span className="tabular-nums">{formatUsd(selectedPayslip.esi)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[var(--ink-secondary)]">Professional tax</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.pt)}</span>
+                    <span className="text-[var(--ink-secondary)]">State / Benefits</span>
+                    <span className="tabular-nums">{formatUsd(selectedPayslip.pt)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[var(--ink-secondary)]">Income tax (TDS)</span>
-                    <span className="tabular-nums">{formatInr(selectedPayslip.tds)}</span>
+                    <span className="text-[var(--ink-secondary)]">Federal Tax</span>
+                    <span className="tabular-nums">{formatUsd(selectedPayslip.tds)}</span>
                   </div>
                   {selectedPayslip.extraDeductions.map((x) => (
                     <div key={x.name} className="flex justify-between">
                       <span className="text-[var(--ink-secondary)]">{x.name}</span>
-                      <span className="tabular-nums">{formatInr(x.amount)}</span>
+                      <span className="tabular-nums">{formatUsd(x.amount)}</span>
                     </div>
                   ))}
                   <div className="flex justify-between border-t border-[var(--rule)] pt-2 font-semibold">
                     <span>Total Deductions</span>
                     <span className="tabular-nums">
-                      {formatInr(selectedPayslip.totalDeductions)}
+                      {formatUsd(selectedPayslip.totalDeductions)}
                     </span>
                   </div>
                 </div>
@@ -460,7 +460,7 @@ export function HrmsPayrollTab({
             <div className="mt-4 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-tint)] p-4 text-center">
               <div className="text-xs font-medium text-[var(--ink-secondary)]">Net Pay</div>
               <div className="text-2xl font-semibold tabular-nums text-[var(--accent)]">
-                {formatInr(selectedPayslip.netPay)}
+                {formatUsd(selectedPayslip.netPay)}
               </div>
             </div>
 

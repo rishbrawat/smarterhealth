@@ -29,7 +29,7 @@ import {
   simulateSalaryWhatIf,
   type LocalAiAction,
 } from '../utils/hrmsAiUtils';
-import { formatInr, formatMonthLabel } from '../utils/hrmsFormatters';
+import { formatUsd, formatMonthLabel } from '../utils/hrmsFormatters';
 
 interface HrmsAiAssistantProps {
   open: boolean;
@@ -110,13 +110,13 @@ export function HrmsAiAssistant({
   const simulations = useMemo(
     () => [
       simulateSalaryWhatIf(
-        'Night allowance +₹500',
+        'Night shift differential +$15',
         employees,
         payMonth,
         todayKey,
         overrides,
         salaryConfig,
-        { night: salaryConfig.night + 500 },
+        { night: salaryConfig.night + 15 },
         customComponents
       ),
       simulateSalaryWhatIf(
@@ -130,7 +130,7 @@ export function HrmsAiAssistant({
         customComponents
       ),
       simulateSalaryWhatIf(
-        'Basic +5% (HRA -5%)',
+        'Base pay +5% (Housing/Benefits -5%)',
         employees,
         payMonth,
         todayKey,
@@ -520,13 +520,13 @@ export function HrmsAiAssistant({
                         <span className="font-medium text-[var(--ink)]">{s.label}</span>
                         <span className="font-semibold tabular-nums text-[var(--ink)]">
                           {s.netDelta >= 0 ? '+' : ''}
-                          {formatInr(s.netDelta)} / mo
+                          {formatUsd(s.netDelta)} / mo
                         </span>
                       </div>
                       <div className="mt-0.5 text-[var(--ink-muted)]">
-                        Projected Net: {formatInr(s.projectedTotalNet)} · PF delta:{' '}
+                        Projected Net: {formatUsd(s.projectedTotalNet)} · SS delta:{' '}
                         {s.pfDelta >= 0 ? '+' : ''}
-                        {formatInr(s.pfDelta)}
+                        {formatUsd(s.pfDelta)}
                       </div>
                     </div>
                   ))}
@@ -549,7 +549,7 @@ export function HrmsAiAssistant({
                         <span className="text-[var(--ink-muted)]">({d.headcount})</span>
                       </span>
                       <span className="font-medium tabular-nums text-[var(--ink)]">
-                        {formatInr(d.totalNet)}
+                        {formatUsd(d.totalNet)}
                       </span>
                     </div>
                   ))}
@@ -571,7 +571,7 @@ export function HrmsAiAssistant({
                   >
                     <option value="executive_summary">Executive Payroll Brief</option>
                     <option value="late_warning">Punctuality Advisory</option>
-                    <option value="lop_notice">LOP Notice</option>
+                    <option value="lop_notice">Unpaid Leave Notice</option>
                   </select>
                   <button
                     type="button"

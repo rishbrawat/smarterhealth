@@ -43,12 +43,12 @@ public sealed partial class CopilotActionExecutor
 
         if (monthlyGross > MaxEmployeeGross)
         {
-            return new ExecutionOutcome(false, $"monthlyGross cannot exceed ₹{MaxEmployeeGross:N0}.");
+            return new ExecutionOutcome(false, $"monthlyGross cannot exceed ${MaxEmployeeGross:N0}.");
         }
 
-        if (monthlyGross > MaxAllowedMonthlyGrossInr)
+        if (monthlyGross > MaxAllowedMonthlyGrossUsd)
         {
-            return new ExecutionOutcome(false, $"Salary safety blocked this action: monthlyGross (₹{monthlyGross:N0}) exceeds the ₹{MaxAllowedMonthlyGrossInr:N0}/month Scopilot limit.");
+            return new ExecutionOutcome(false, $"Salary safety blocked this action: monthlyGross (${monthlyGross:N0}) exceeds the ${MaxAllowedMonthlyGrossUsd:N0}/month Scopilot limit.");
         }
 
         var created = await hrmsEmployees.CreateEmployeeAsync(
@@ -102,14 +102,14 @@ public sealed partial class CopilotActionExecutor
 
             if (monthlyGross > MaxEmployeeGross)
             {
-                return new ExecutionOutcome(false, $"monthlyGross cannot exceed ₹{MaxEmployeeGross:N0}.");
+                return new ExecutionOutcome(false, $"monthlyGross cannot exceed ${MaxEmployeeGross:N0}.");
             }
 
             if (monthlyGross != existing.MonthlyGross)
             {
                 return new ExecutionOutcome(
                     false,
-                    $"Salary safety blocked this change: Scopilot cannot modify {existing.FullName}'s salary from ₹{existing.MonthlyGross:N0} to ₹{monthlyGross:N0}. Please apply salary changes directly in HRMS.");
+                    $"Salary safety blocked this change: Scopilot cannot modify {existing.FullName}'s salary from ${existing.MonthlyGross:N0} to ${monthlyGross:N0}. Please apply salary changes directly in HRMS.");
             }
         }
 

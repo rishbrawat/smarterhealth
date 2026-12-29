@@ -161,6 +161,7 @@ export interface CopilotAttachment {
   base64?: string;
   text?: string;
   sizeBytes: number;
+  truncated?: boolean;
 }
 
 export interface CopilotMessage {

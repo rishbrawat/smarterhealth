@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
-import { Lock } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { CheckCheck, Download, FileText, Lock } from 'lucide-react';
 import { toast } from 'sonner';
+import { escapeCsvCell } from '../../../shared/utils/csvExport';
 import { getRecentMonths, getTodayDateKey, HRMS_DEPARTMENTS } from '../data/hrmsConfig';
 import type {
   AttendanceStatus,
@@ -118,6 +119,8 @@ export function HrmsAttendanceTab({
   const [month, setMonth] = useState(months[months.length - 1]);
   const [deptFilter, setDeptFilter] = useState('All');
   const [query, setQuery] = useState('');
+  const [bulkDate, setBulkDate] = useState(todayKey);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [uploadPreview, setUploadPreview] = useState<{
     fileName: string;
     rows: ParsedRow[];
@@ -128,12 +131,154 @@ export function HrmsAttendanceTab({
   const totalDays = daysInMonth(month);
   const days = Array.from({ length: totalDays }, (_, i) => i + 1);
 
+  const availableDepartments = useMemo(() => {
+    const merged = new Set<string>(HRMS_DEPARTMENTS);
+    for (const emp of employees) {
+      if (emp.dept?.trim()) merged.add(emp.dept.trim());
+    }
+    return Array.from(merged);
+  }, [employees]);
+
   const filteredEmployees = employees.filter((e) => {
     const matchesDept = deptFilter === 'All' || e.dept === deptFilter;
     const q = query.trim().toLowerCase();
-    const matchesQuery = !q || `${e.name} ${e.id}`.toLowerCase().includes(q);
+    const matchesQuery = !q || `${e.name} ${e.id} ${e.dept} ${e.role}`.toLowerCase().includes(q);
     return matchesDept && matchesQuery;
   });
+
+  const monthlyStats = useMemo(() => {
+    let p = 0;
+    let h = 0;
+    let l = 0;
+    let a = 0;
+    let ot = 0;
+    for (const emp of filteredEmployees) {
+      const s = getMonthlyAttendanceSummary(emp, month, overrides, salaryConfig.otAfter);
+      p += s.P;
+      h += s.H;
+      l += s.L;
+      a += s.A;
+      ot += s.ot;
+    }
+    const totalWorkedUnits = p + h + l + a;
+    const rate = totalWorkedUnits > 0 ? ((p + h * 0.5) / totalWorkedUnits) * 100 : 0;
+    return { p, h, l, a, ot: Number(ot.toFixed(1)), rate: Number(rate.toFixed(1)) };
+  }, [filteredEmployees, month, overrides, salaryConfig.otAfter]);
+
+  const bulkDateMonth = bulkDate.slice(0, 7);
+  const bulkDateError = !isValidMonthKey(bulkDateMonth)
+    ? 'Pick a valid date.'
+    : bulkDate > todayKey
+      ? 'Cannot mark future dates.'
+      : dayOfWeek(bulkDate) === 0
+        ? 'Sunday is a weekly off.'
+        : (payrollStatuses[bulkDateMonth] ?? 'draft') !== 'draft'
+          ? 'That month is locked for payroll.'
+          : null;
+
+  function handleBulkMarkDate(status: AttendanceStatus) {
+    if (bulkDateError) {
+      toast.error(bulkDateError);
+      return;
+    }
+    if (filteredEmployees.length === 0) {
+      toast.error('No employees match the current filter.');
+      return;
+    }
+    const batch: AttendanceOverrides = {};
+    for (const emp of filteredEmployees) {
+      batch[`${emp.id}|${bulkDate}`] = { st: status, manual: true };
+    }
+    onImportOverrides(batch);
+    toast.success(
+      `Marked ${filteredEmployees.length} employee${filteredEmployees.length === 1 ? '' : 's'} as ${status} for ${bulkDate}.`
+    );
+  }
+
+  function handleExportCsv() {
+    if (filteredEmployees.length === 0) {
+      toast.error('No attendance rows to export.');
+      return;
+    }
+    const header = [
+      'Employee Code',
+      'Name',
+      'Department',
+      'Shift',
+      ...days.map((d) => dateKey(month, d)),
+      'Present',
+      'Half Day',
+      'Leave',
+      'Absent',
+      'Unpaid Days',
+      'OT Hours',
+    ];
+    const rows = filteredEmployees.map((emp) => {
+      const s = getMonthlyAttendanceSummary(emp, month, overrides, salaryConfig.otAfter);
+      const dayCells = days.map((d) => {
+        const entry = getAttendanceRecord(emp, dateKey(month, d), overrides);
+        return entry.st === 'F' ? '' : entry.st;
+      });
+      return [emp.id, emp.name, emp.dept, emp.shift, ...dayCells, s.P, s.H, s.L, s.A, s.lop, s.ot];
+    });
+    const csv = `\uFEFF${[header, ...rows].map((r) => r.map(escapeCsvCell).join(',')).join('\r\n')}`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `attendance-${month}.csv`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast.success(`Exported attendance-${month}.csv`);
+  }
+
+  async function handleExportPdf() {
+    if (filteredEmployees.length === 0 || exportingPdf) {
+      if (filteredEmployees.length === 0) toast.error('No attendance rows to export.');
+      return;
+    }
+    setExportingPdf(true);
+    try {
+      const { exportBulkDatasetPdf } = await import('../../ai/utils/aiExporters');
+      const rows = filteredEmployees.map((emp) => {
+        const s = getMonthlyAttendanceSummary(emp, month, overrides, salaryConfig.otAfter);
+        return [
+          emp.id,
+          emp.name,
+          emp.dept,
+          emp.shift,
+          String(s.P),
+          String(s.H),
+          String(s.L),
+          String(s.A),
+          String(s.ot),
+        ];
+      });
+      const filename = exportBulkDatasetPdf({
+        dataset: `Attendance ${formatMonthLabel(month)}`,
+        exportedAtUtc: new Date().toISOString(),
+        role: 'HRMS Manager',
+        rowCount: rows.length,
+        columns: [
+          'employeeCode',
+          'name',
+          'department',
+          'shift',
+          'present',
+          'halfDay',
+          'leave',
+          'absent',
+          'overtimeHours',
+        ],
+        rows,
+      });
+      toast.success(`Downloaded ${filename}`);
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export attendance PDF.');
+    } finally {
+      setExportingPdf(false);
+    }
+  }
 
   function downloadTemplate() {
     const rows: string[][] = [['Emp ID', 'Date', 'Status']];
@@ -301,7 +446,7 @@ export function HrmsAttendanceTab({
           className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)]"
         >
           <option value="All">All departments</option>
-          {HRMS_DEPARTMENTS.map((d) => (
+          {availableDepartments.map((d) => (
             <option key={d} value={d}>
               {d}
             </option>
@@ -316,7 +461,7 @@ export function HrmsAttendanceTab({
           className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs text-[var(--ink)] min-w-[180px]"
         />
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {isLocked && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25">
               <Lock className="w-3 h-3" />
@@ -325,10 +470,27 @@ export function HrmsAttendanceTab({
           )}
           <button
             type="button"
-            onClick={downloadTemplate}
-            className="px-3 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
           >
-            Download CSV template
+            <Download className="w-3.5 h-3.5" />
+            Export CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleExportPdf()}
+            disabled={exportingPdf}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)] disabled:opacity-50"
+          >
+            <FileText className="w-3.5 h-3.5 text-rose-500" />
+            {exportingPdf ? 'Building PDF…' : 'Export PDF'}
+          </button>
+          <button
+            type="button"
+            onClick={downloadTemplate}
+            className="px-2.5 py-1.5 rounded-md border border-[var(--rule)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] hover:bg-[var(--surface-subtle)]"
+          >
+            CSV template
           </button>
           <button
             type="button"
@@ -345,6 +507,66 @@ export function HrmsAttendanceTab({
             onChange={handleFileChange}
           />
         </div>
+      </div>
+
+      {/* Monthly KPI Summary + Quick Bulk Mark Utilities */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg px-3 py-2.5">
+          <div className="text-[11px] text-[var(--ink-muted)]">Attendance rate</div>
+          <div className="text-lg font-semibold tabular-nums text-[var(--ink)]">{monthlyStats.rate}%</div>
+        </div>
+        <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg px-3 py-2.5">
+          <div className="text-[11px] text-[var(--ink-muted)]">Present days</div>
+          <div className="text-lg font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{monthlyStats.p}</div>
+        </div>
+        <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg px-3 py-2.5">
+          <div className="text-[11px] text-[var(--ink-muted)]">Half days</div>
+          <div className="text-lg font-semibold tabular-nums text-amber-600 dark:text-amber-400">{monthlyStats.h}</div>
+        </div>
+        <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg px-3 py-2.5">
+          <div className="text-[11px] text-[var(--ink-muted)]">Paid leave</div>
+          <div className="text-lg font-semibold tabular-nums text-sky-600 dark:text-sky-400">{monthlyStats.l}</div>
+        </div>
+        <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg px-3 py-2.5">
+          <div className="text-[11px] text-[var(--ink-muted)]">Absent days</div>
+          <div className="text-lg font-semibold tabular-nums text-rose-600 dark:text-rose-400">{monthlyStats.a}</div>
+        </div>
+        <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg px-3 py-2.5">
+          <div className="text-[11px] text-[var(--ink-muted)]">OT hours</div>
+          <div className="text-lg font-semibold tabular-nums text-[var(--ink)]">{monthlyStats.ot}h</div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg border border-[var(--rule)] bg-[var(--surface)] text-xs">
+        <span className="font-medium text-[var(--ink-secondary)]">Quick mark filtered staff:</span>
+        <input
+          type="date"
+          value={bulkDate}
+          max={todayKey}
+          onChange={(e) => setBulkDate(e.target.value)}
+          aria-label="Date for bulk attendance marking"
+          className="px-2 py-1 rounded border border-[var(--rule)] bg-[var(--canvas)] text-xs text-[var(--ink)]"
+        />
+        <button
+          type="button"
+          disabled={Boolean(bulkDateError) || filteredEmployees.length === 0}
+          onClick={() => handleBulkMarkDate('P')}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-medium hover:bg-emerald-500/20 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+        >
+          <CheckCheck className="w-3.5 h-3.5" />
+          Mark all present
+        </button>
+        <button
+          type="button"
+          disabled={Boolean(bulkDateError) || filteredEmployees.length === 0}
+          onClick={() => handleBulkMarkDate('A')}
+          className="px-2.5 py-1 rounded border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 font-medium hover:bg-rose-500/20 disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+        >
+          Mark all absent
+        </button>
+        {bulkDateError && (
+          <span className="text-[11px] text-[var(--ink-muted)]">{bulkDateError}</span>
+        )}
       </div>
 
       {isLocked && (
@@ -366,7 +588,7 @@ export function HrmsAttendanceTab({
             ['P', 'Present'],
             ['H', 'Half day'],
             ['L', 'Paid leave'],
-            ['A', 'Absent (LOP)'],
+            ['A', 'Absent (Unpaid)'],
             ['WO', 'Weekly off'],
           ] as Array<[AttendanceStatus, string]>
         ).map(([code, label]) => (
@@ -408,7 +630,7 @@ export function HrmsAttendanceTab({
               <th className="px-2 py-2 text-center font-medium">P</th>
               <th className="px-2 py-2 text-center font-medium">L</th>
               <th className="px-2 py-2 text-center font-medium">A</th>
-              <th className="px-2 py-2 text-center font-medium">LOP</th>
+              <th className="px-2 py-2 text-center font-medium">Unpaid</th>
               <th className="px-2 py-2 text-center font-medium">OT h</th>
             </tr>
           </thead>

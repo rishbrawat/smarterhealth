@@ -22,7 +22,10 @@ import { ROLE_LABELS } from '../../../shared/utils/formatters';
 import { useCopilotChat } from '../hooks/useCopilotChat';
 import { CopilotAssistantTurn } from './CopilotAssistantTurn';
 import { CopilotSettingsModal } from './CopilotSettingsModal';
+import { CopilotWorkingIndicator } from './CopilotWorkingIndicator';
+import { AttachmentPreviewBar } from './renderers';
 import { SlashCommandMenu } from './SlashCommandMenu';
+import { UserMessageBubble } from './UserMessageBubble';
 
 interface GlobalAiCopilotProps {
   open: boolean;
@@ -99,6 +102,7 @@ export function GlobalAiCopilot({
     messages,
     loading,
     streamingMessageId,
+    streamMode,
     prompt,
     handlePromptChange,
     slashCommands,
@@ -293,28 +297,18 @@ export function GlobalAiCopilot({
 
           {messages.map((msg) =>
             msg.role === 'user' ? (
-              <div key={msg.id} className="flex flex-col gap-1 items-end">
-                <div className="max-w-[82%] rounded-2xl rounded-br-sm px-3.5 py-2 text-[13px] leading-relaxed whitespace-pre-wrap bg-[var(--accent)] text-white shadow-xs">
-                  {msg.attachmentName && (
-                    <div className="mb-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-white/15 text-[10px] font-mono">
-                      <Paperclip className="w-3 h-3" />
-                      <span>{msg.attachmentName}</span>
-                    </div>
-                  )}
-                  <div>{msg.content}</div>
-                </div>
-                <span className="text-[10px] text-[var(--ink-muted)] px-1">{msg.timestamp}</span>
-              </div>
+              <UserMessageBubble key={msg.id} message={msg} compact />
             ) : (
               <CopilotAssistantTurn
                 key={msg.id}
                 message={msg}
                 compact
                 isStreaming={streamingMessageId === msg.id}
+                streamMode={streamingMessageId === msg.id ? streamMode : null}
                 conversationId={conversationId}
                 messageId={msg.response?.messageId ?? msg.id}
                 scopeRole={scopeRole}
-                onFollowUp={(f) => void sendPrompt(f)}
+                onFollowUp={(f) => sendPrompt(f)}
                 onTypingProgress={handleTypingProgress}
                 onProposalUpdated={handleProposalUpdated}
                 onBatchUpdated={handleBatchUpdated}
@@ -324,9 +318,8 @@ export function GlobalAiCopilot({
           )}
 
           {loading && !streamingMessageId && (
-            <div className="flex items-center gap-2 text-xs text-[var(--ink-secondary)] px-1 py-2">
-              <div className="w-3.5 h-3.5 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
-              <span>Thinking…</span>
+            <div className="px-1 py-2">
+              <CopilotWorkingIndicator streamMode={streamMode} compact />
             </div>
           )}
 
@@ -419,20 +412,7 @@ export function GlobalAiCopilot({
             </div>
           )}
           {attachment && (
-            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-sm bg-[var(--accent-tint)] border border-[var(--accent-border)] text-xs text-[var(--accent)]">
-              <span className="inline-flex items-center gap-1.5 truncate">
-                <Paperclip className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{attachment.name}</span>
-              </span>
-              <button
-                type="button"
-                onClick={clearAttachment}
-                aria-label="Remove attachment"
-                className="p-0.5 hover:opacity-75"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <AttachmentPreviewBar attachment={attachment} onClear={clearAttachment} compact />
           )}
           <div className="relative flex items-end gap-2">
             {showSlashMenu && (
@@ -447,7 +427,7 @@ export function GlobalAiCopilot({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.txt,.md,.json"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.tsv,.txt,.md,.markdown,.json"
               onChange={(e) => void handleFileSelected(e)}
               className="hidden"
             />
@@ -480,7 +460,7 @@ export function GlobalAiCopilot({
               aria-autocomplete="list"
               aria-expanded={showSlashMenu}
               aria-controls={showSlashMenu ? 'global-copilot-slash-menu' : undefined}
-              placeholder="Ask Scopilot or type / for commands…"
+              placeholder="Ask Scopilot, ↑ for history, or / for commands…"
               className="min-h-[40px] max-h-28 flex-1 resize-none rounded-sm border border-[var(--rule-strong)] bg-[var(--canvas)] px-3 py-2.5 text-xs leading-5 text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20"
             />
             {loading && (

@@ -19,6 +19,10 @@ import { AppShell } from '../features/layout/AppShell';
 import { CommandPalette } from '../features/layout/CommandPalette';
 import { GlobalAiCopilot } from '../features/ai/components/GlobalAiCopilot';
 import {
+  clearAllCopilotJobs,
+  setCopilotOpenConversationHandler,
+} from '../features/ai/hooks/copilotJobStore';
+import {
   defaultRouteForRole,
   pathToSection,
   SECTION_PATHS,
@@ -357,11 +361,35 @@ function AppRoutes() {
   );
 }
 
+function CopilotJobBridge() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const lastUserIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setCopilotOpenConversationHandler((convId) => {
+      navigate(`${SECTION_PATHS.scopilot}?c=${encodeURIComponent(convId)}`);
+    });
+    return () => setCopilotOpenConversationHandler(null);
+  }, [navigate]);
+
+  useEffect(() => {
+    const nextUserId = user?.userId ?? null;
+    if (lastUserIdRef.current && lastUserIdRef.current !== nextUserId) {
+      clearAllCopilotJobs();
+    }
+    lastUserIdRef.current = nextUserId;
+  }, [user?.userId]);
+
+  return null;
+}
+
 export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
         <BrowserRouter>
+          <CopilotJobBridge />
           <AppToaster />
           <AppRoutes />
         </BrowserRouter>

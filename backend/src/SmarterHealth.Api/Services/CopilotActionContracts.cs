@@ -86,6 +86,10 @@ public static partial class CopilotActionCatalog
     public const string HrmsPayrollUpdateStatus = "hrms.payroll.update_status";
     /// <summary>Provisions a new user account (Admin only).</summary>
     public const string AdminUserRegister = "admin.user.register";
+    /// <summary>Updates an existing user's role and optional department (Admin only).</summary>
+    public const string AdminUserUpdateRole = "admin.user.update_role";
+    /// <summary>Activates or deactivates an existing user account (Admin only).</summary>
+    public const string AdminUserSetStatus = "admin.user.set_status";
     /// <summary>Prepares a role-scoped full-database CSV or JSON export.</summary>
     public const string ExportBulk = "export.bulk";
     /// <summary>Audit action identifier for server-side report exports.</summary>
@@ -150,7 +154,7 @@ public static partial class CopilotActionCatalog
                     ["diagnosisDescription"] = "Diagnosis Description",
                     ["urgencyLevel"] = "Urgency Level",
                     ["requestedServiceDate"] = "Requested Service Date",
-                    ["estimatedCost"] = "Estimated Cost (₹)",
+                    ["estimatedCost"] = "Estimated Cost ($)",
                     ["clinicalNotes"] = "Clinical Notes",
                     ["insuranceProvider"] = "Insurance Provider",
                     ["policyNumber"] = "Policy Number",
@@ -158,7 +162,7 @@ public static partial class CopilotActionCatalog
                     ["requestingPhysician"] = "Requesting Physician",
                     ["facilityName"] = "Facility Name"
                 },
-                "Submit a new insurance pre-authorization. Params: patientId or mrn, procedureCode, procedureDescription, diagnosisCode, diagnosisDescription, urgencyLevel (Routine|Urgent|Emergent), requestedServiceDate (yyyy-MM-dd), optional estimatedCost (numeric INR), clinicalNotes, insuranceProvider, policyNumber, requestingPhysician, facilityName.",
+                "Submit a new insurance pre-authorization. Params: patientId or mrn, procedureCode, procedureDescription, diagnosisCode, diagnosisDescription, urgencyLevel (Routine|Urgent|Emergent), requestedServiceDate (yyyy-MM-dd), optional estimatedCost (numeric USD), clinicalNotes, insuranceProvider, policyNumber, requestingPhysician, facilityName.",
                 "mrn",
                 "patientId"),
 
@@ -282,12 +286,12 @@ public static partial class CopilotActionCatalog
                     ["departmentName"] = "Department",
                     ["roleTitle"] = "Role Title",
                     ["shiftType"] = "Shift Type",
-                    ["monthlyGross"] = "Monthly Gross (₹)",
+                    ["monthlyGross"] = "Monthly Gross ($)",
                     ["email"] = "Email",
                     ["phone"] = "Phone",
                     ["joiningDate"] = "Joining Date"
                 },
-                "Add a new HRMS employee. Params: fullName, departmentName, roleTitle, shiftType (Day|Night), monthlyGross (numeric INR), optional email, phone, joiningDate, employeeCode (auto-assigned if omitted).",
+                "Add a new HRMS employee. Params: fullName, departmentName, roleTitle, shiftType (Day|Night), monthlyGross (numeric USD), optional email, phone, joiningDate, employeeCode (auto-assigned if omitted).",
                 "employeeCode"),
 
             [HrmsEmployeeUpdate] = new(
@@ -304,12 +308,12 @@ public static partial class CopilotActionCatalog
                     ["departmentName"] = "Department",
                     ["roleTitle"] = "Role Title",
                     ["shiftType"] = "Shift Type",
-                    ["monthlyGross"] = "Monthly Gross (₹)",
+                    ["monthlyGross"] = "Monthly Gross ($)",
                     ["email"] = "Email",
                     ["phone"] = "Phone",
                     ["joiningDate"] = "Joining Date"
                 },
-                "Update an existing HRMS employee (unmentioned fields are preserved). Params: employeeCode or employeeId, plus updatable fields (fullName, departmentName, roleTitle, shiftType, monthlyGross in INR).",
+                "Update an existing HRMS employee (unmentioned fields are preserved). Params: employeeCode or employeeId, plus updatable fields (fullName, departmentName, roleTitle, shiftType, monthlyGross in USD).",
                 "employeeCode",
                 "employeeId"),
 
@@ -401,7 +405,7 @@ public static partial class CopilotActionCatalog
                 {
                     ["itemsJson"] = "Employees JSON"
                 },
-                "Create up to 50 HRMS staff records at once. Params: itemsJson (JSON array of objects with fullName, departmentName, roleTitle, shiftType (Day|Night), monthlyGross in INR)."),
+                "Create up to 50 HRMS staff records at once. Params: itemsJson (JSON array of objects with fullName, departmentName, roleTitle, shiftType (Day|Night), monthlyGross in USD)."),
 
             [HrmsAttendanceBulkUpsert] = new(
                 HrmsAttendanceBulkUpsert,
@@ -431,6 +435,39 @@ public static partial class CopilotActionCatalog
                 },
                 "Create a new SmarterHealth login account (ADMIN ONLY). Params: fullName, email, password (min 8 chars; never repeat plaintext in reply), role (Admin|Doctor|FrontDesk|Patient), optional department.",
                 "email"),
+
+            [AdminUserUpdateRole] = new(
+                AdminUserUpdateRole,
+                "Update User Role",
+                "User Administration",
+                "high",
+                AdminOnly,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["email"] = "Email",
+                    ["userId"] = "User ID",
+                    ["role"] = "New Role",
+                    ["department"] = "Department"
+                },
+                "Change an existing SmarterHealth account's role or department (ADMIN ONLY). Params: email (or userId), role (Admin|Doctor|FrontDesk|Patient), optional department.",
+                "email",
+                "userId"),
+
+            [AdminUserSetStatus] = new(
+                AdminUserSetStatus,
+                "Update User Account Status",
+                "User Administration",
+                "high",
+                AdminOnly,
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["email"] = "Email",
+                    ["userId"] = "User ID",
+                    ["isActive"] = "Active"
+                },
+                "Activate or deactivate an existing SmarterHealth login account (ADMIN ONLY). Params: email (or userId), isActive (true|false).",
+                "email",
+                "userId"),
 
             [ExportBulk] = new(
                 ExportBulk,
@@ -957,6 +994,17 @@ public static partial class CopilotActionCatalog
                 Map("dept", "department");
                 break;
 
+            case AdminUserUpdateRole:
+                Map("dept", "department");
+                Map("newRole", "role");
+                break;
+
+            case AdminUserSetStatus:
+                Map("active", "isActive");
+                Map("enabled", "isActive");
+                Map("status", "isActive");
+                break;
+
             case PreAuthCreate:
                 Map("serviceDate", "requestedServiceDate");
                 Map("urgency", "urgencyLevel");
@@ -977,7 +1025,13 @@ public static partial class CopilotActionCatalog
             (HrmsEmployeeCreate or HrmsEmployeeUpdate, "shifttype") => NormalizeShiftType(value),
             (HrmsEmployeeCreate or HrmsEmployeeUpdate, "monthlygross") => CopilotActionExecutor.StripCurrencyDecorators(CopilotTools.CleanCurrencyString(value)),
             (PreAuthCreate, "estimatedcost") => CopilotActionExecutor.StripCurrencyDecorators(CopilotTools.CleanCurrencyString(value)),
-            (AdminUserRegister, "role") => NormalizeUserRole(value) ?? value,
+            (AdminUserRegister or AdminUserUpdateRole, "role") => NormalizeUserRole(value) ?? value,
+            (AdminUserSetStatus, "isactive") => value.Trim().ToLowerInvariant() switch
+            {
+                "true" or "active" or "enable" or "enabled" or "reactivate" or "yes" => "true",
+                "false" or "inactive" or "disable" or "disabled" or "deactivate" or "no" => "false",
+                _ => value
+            },
             (ExportBulk, "dataset") => value.Trim().ToLowerInvariant(),
             (ExportBulk, "format") => value.Trim().ToLowerInvariant() switch
             {

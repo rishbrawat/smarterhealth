@@ -59,7 +59,7 @@ public sealed partial class CopilotActionExecutor
             }
             if (parsedCost.Value > MaxPreAuthEstimatedCost)
             {
-                return new ExecutionOutcome(false, $"estimatedCost cannot exceed ₹{MaxPreAuthEstimatedCost:N0}.");
+                return new ExecutionOutcome(false, $"estimatedCost cannot exceed ${MaxPreAuthEstimatedCost:N0}.");
             }
             estimatedCost = parsedCost.Value;
         }

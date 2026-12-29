@@ -17,6 +17,8 @@ namespace SmarterHealth.Api.Services.Copilot;
 public sealed partial class CopilotActionExecutor(
     ISender sender,
     IApplicationReadDbContext readDb,
+    IApplicationWriteDbContext writeDb,
+    ICurrentUserService currentUser,
     IHrmsEmployeeRepository hrmsEmployees,
     IHrmsLeaveRepository hrmsLeaves,
     IHrmsAttendanceRepository hrmsAttendance,
@@ -26,11 +28,11 @@ public sealed partial class CopilotActionExecutor(
     private const int MaxBulkEmployees = 50;
     private const int MaxBulkAttendance = 200;
 
-    /// <summary>Maximum monthly gross salary (INR) permitted when creating employees through Scopilot.</summary>
-    public const decimal MaxAllowedMonthlyGrossInr = 2_000_000m;
+    /// <summary>Maximum monthly gross salary (USD) permitted when creating employees through Scopilot.</summary>
+    public const decimal MaxAllowedMonthlyGrossUsd = 250_000m;
 
-    private const decimal MaxEmployeeGross = 10_000_000m; // INR hard sanity ceiling (₹1,00,00,000/month)
-    private const decimal MaxPreAuthEstimatedCost = 10_000_000m; // INR hard sanity ceiling (₹1,00,00,000)
+    private const decimal MaxEmployeeGross = 10_000_000m; // USD hard sanity ceiling ($10,000,000/month)
+    private const decimal MaxPreAuthEstimatedCost = 10_000_000m; // USD hard sanity ceiling ($10,000,000)
     private const int MinEmployeeNameLength = 2;
     private const int MaxEmployeeNameLength = 150;
     private const int MaxDepartmentLength = 80;
@@ -70,13 +72,15 @@ public sealed partial class CopilotActionExecutor(
             CopilotActionCatalog.HrmsAttendanceBulkUpsert => ExecuteBulkUpsertAttendanceAsync(proposal.Parameters, ct),
             CopilotActionCatalog.HrmsPayrollUpdateStatus => ExecuteUpdatePayrollStatusAsync(proposal.Parameters, ct),
             CopilotActionCatalog.AdminUserRegister => ExecuteRegisterUserAsync(proposal.Parameters, actualRole, clientIp, ct),
+            CopilotActionCatalog.AdminUserUpdateRole => ExecuteUpdateUserRoleAsync(proposal.Parameters, actualRole, ct),
+            CopilotActionCatalog.AdminUserSetStatus => ExecuteSetUserStatusAsync(proposal.Parameters, actualRole, ct),
             CopilotActionCatalog.ExportBulk => ExecutePrepareBulkExportAsync(proposal.Parameters, actualRole, effectiveRole),
             _ => Task.FromResult(new ExecutionOutcome(false, $"Unsupported action type '{proposal.ActionType}'."))
         };
 
     /// <summary>
-    /// Strips currency symbols and decorators (<c>₹</c>, <c>INR</c>, <c>Rs.</c>, <c>Rs</c>, <c>$</c>),
-    /// grouping commas, and whitespace so numeric amounts can be parsed consistently.
+    /// Strips USD currency symbols and decorators (<c>$</c>, <c>USD</c>), grouping commas,
+    /// and whitespace so numeric amounts can be parsed consistently while rejecting non-USD currencies.
     /// </summary>
     public static string StripCurrencyDecorators(string? raw)
     {
@@ -323,6 +327,6 @@ public sealed partial class CopilotActionExecutor(
     [GeneratedRegex(@"^\d{4}-(0[1-9]|1[0-2])$")]
     private static partial Regex PayMonthRegex();
 
-    [GeneratedRegex(@"(?:₹|\$|,|\s|(?<![a-zA-Z])INR(?![a-zA-Z])|(?<![a-zA-Z])Rs\.?(?![a-zA-Z]))", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:\$|,|\s|(?<![a-zA-Z])USD(?![a-zA-Z]))", RegexOptions.IgnoreCase)]
     private static partial Regex CurrencyDecoratorRegex();
 }

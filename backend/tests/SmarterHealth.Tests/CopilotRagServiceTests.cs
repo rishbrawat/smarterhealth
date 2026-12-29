@@ -471,7 +471,7 @@ public sealed class CopilotRagServiceTests
     }
 
     [Fact]
-    public async Task BuildRagBundleAsync_AdminHrmsBundle_FormatsPayrollInInr()
+    public async Task BuildRagBundleAsync_AdminHrmsBundle_FormatsPayrollInUsd()
     {
         var employees = new[]
         {
@@ -491,19 +491,19 @@ public sealed class CopilotRagServiceTests
         var plan = sut.ClassifyQuery("Summarize payroll for our staff");
         var bundle = await sut.BuildRagBundleAsync("Summarize payroll for our staff", UserRoles.Admin, plan, CancellationToken.None);
 
-        Assert.Contains($"TOTAL MONTHLY GROSS: ₹{335_000m:N0}", bundle.ContextText);
-        Assert.Contains("DEPARTMENT PAYROLL (INR):", bundle.ContextText);
-        Assert.Contains($"Cardiology: 1 staff | ₹{250_000m:N0}/mo", bundle.ContextText);
-        Assert.Contains($"ICU: 1 staff | ₹{85_000m:N0}/mo", bundle.ContextText);
-        Assert.Contains($"₹{335_000m:N0}/mo gross", bundle.DefaultSummary);
-        Assert.DoesNotContain($"${335_000m:N0}", bundle.ContextText);
+        Assert.Contains($"TOTAL MONTHLY GROSS: ${335_000m:N0}", bundle.ContextText);
+        Assert.Contains("DEPARTMENT PAYROLL (USD):", bundle.ContextText);
+        Assert.Contains($"Cardiology: 1 staff | ${250_000m:N0}/mo", bundle.ContextText);
+        Assert.Contains($"ICU: 1 staff | ${85_000m:N0}/mo", bundle.ContextText);
+        Assert.Contains($"${335_000m:N0}/mo gross", bundle.DefaultSummary);
+        Assert.DoesNotContain("₹", bundle.ContextText);
 
         var payrollChart = Assert.Single(bundle.DefaultCharts, c => c.Title.Contains("Payroll", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("Monthly Payroll by Department (₹)", payrollChart.Title);
-        Assert.Equal("INR", payrollChart.Unit);
+        Assert.Equal("Monthly Payroll by Department ($)", payrollChart.Title);
+        Assert.Equal("USD", payrollChart.Unit);
 
         Assert.NotNull(bundle.DefaultTable);
-        Assert.Contains("Monthly Gross (INR)", bundle.DefaultTable!.Columns);
-        Assert.Contains(bundle.DefaultTable.Rows, r => r[0] == "Cardiology" && r[2] == $"₹{250_000m:N0}");
+        Assert.Contains("Monthly Gross (USD)", bundle.DefaultTable!.Columns);
+        Assert.Contains(bundle.DefaultTable.Rows, r => r[0] == "Cardiology" && r[2] == $"${250_000m:N0}");
     }
 }

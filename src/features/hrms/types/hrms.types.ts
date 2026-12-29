@@ -40,6 +40,9 @@ export interface HrmsLeaveRequest {
   st: LeaveStatus;
 }
 
+// Legacy internal property keys (basic, hra, pf*, esi*, pt*, tdsOn, cess) are preserved for
+// localStorage compatibility and map to US payroll items: Base Pay, Housing / Benefits,
+// Social Security, Medicare, State / Benefits, Federal Tax, and Local Surcharge.
 export interface SalaryConfig {
   basic: number;
   hra: number;

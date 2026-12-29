@@ -17,6 +17,7 @@ import {
 import { toast } from 'sonner';
 import { apiClient } from '../../../shared/api/apiClient';
 import type { CopilotActionProposal } from '../types';
+import { BulkExportActions, getBulkExportParams } from './renderers';
 
 export interface CopilotActionCardProps {
   proposal: CopilotActionProposal;
@@ -144,77 +145,6 @@ function StatusBadge({ status }: { status: CopilotActionProposal['status'] }) {
       <Clock className="w-3 h-3" />
       <span>Pending</span>
     </span>
-  );
-}
-
-function getBulkExportParams(proposal: CopilotActionProposal): {
-  dataset: string;
-  format: 'csv' | 'json' | 'xlsx' | 'pdf';
-} | null {
-  if (proposal.actionType !== 'export.bulk') return null;
-  const dataset = proposal.parameters?.dataset?.trim();
-  if (!dataset) return null;
-  const rawFormat = (proposal.parameters?.format ?? '').trim().toLowerCase().replace(/^\./, '');
-  const format: 'csv' | 'json' | 'xlsx' | 'pdf' =
-    rawFormat === 'json'
-      ? 'json'
-      : rawFormat === 'xlsx' || rawFormat === 'xls' || rawFormat === 'excel' || rawFormat === 'spreadsheet'
-        ? 'xlsx'
-        : rawFormat === 'pdf'
-          ? 'pdf'
-          : 'csv';
-  return { dataset, format };
-}
-
-function BulkExportDownloadButton({
-  proposal,
-  conversationId,
-  disabled = false,
-}: {
-  proposal: CopilotActionProposal;
-  conversationId?: string | null;
-  disabled?: boolean;
-}) {
-  const [downloading, setDownloading] = useState(false);
-  const exportParams = getBulkExportParams(proposal);
-  if (!exportParams || proposal.status !== 'Executed') return null;
-
-  async function handleDownload() {
-    if (!exportParams || downloading || disabled) return;
-    setDownloading(true);
-    try {
-      const result = await apiClient.exportCopilotBulkData({
-        dataset: exportParams.dataset,
-        format: exportParams.format,
-        conversationId: conversationId ?? undefined,
-      });
-      const countLabel =
-        result.rowCount !== null && result.rowCount !== undefined
-          ? ` (${result.rowCount.toLocaleString()} rows)`
-          : '';
-      toast.success(`Downloaded ${result.filename}${countLabel}.`);
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : 'Download failed.');
-    } finally {
-      setDownloading(false);
-    }
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={() => void handleDownload()}
-      disabled={downloading || disabled}
-      aria-label={`Download ${exportParams.dataset} as .${exportParams.format}`}
-      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-tint)] hover:bg-[var(--accent-tint-hover)] text-[11.5px] font-medium text-[var(--accent)] disabled:opacity-60 disabled:cursor-not-allowed transition-colors shrink-0"
-    >
-      {downloading ? (
-        <Loader2 className="w-3 h-3 animate-spin" />
-      ) : (
-        <Download className="w-3 h-3" />
-      )}
-      <span>{downloading ? 'Downloading…' : `Download .${exportParams.format}`}</span>
-    </button>
   );
 }
 
@@ -381,7 +311,7 @@ export function CopilotActionCard({
                 </span>
               )}
               {showBulkDownload && (
-                <BulkExportDownloadButton
+                <BulkExportActions
                   proposal={proposal}
                   conversationId={conversationId}
                 />
@@ -655,7 +585,7 @@ export function CopilotActionBatchCard({
                         </span>
                       )}
                       {step.status === 'Executed' && getBulkExportParams(step) !== null && (
-                        <BulkExportDownloadButton
+                        <BulkExportActions
                           proposal={step}
                           conversationId={conversationId}
                           disabled={downloadingAll}

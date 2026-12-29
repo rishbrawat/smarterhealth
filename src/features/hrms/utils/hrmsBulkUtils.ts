@@ -204,7 +204,7 @@ export function exportEmployeesData(
 
   const delim = format === 'tsv' ? '\t' : ',';
   const headers = withPay
-    ? ['Emp ID', 'Name', 'Dept', 'Role', 'Shift', 'Gross', 'Paid Days', 'LOP', 'OT Hours', 'Net Pay']
+    ? ['Emp ID', 'Name', 'Dept', 'Role', 'Shift', 'Gross', 'Paid Days', 'Unpaid', 'OT Hours', 'Net Pay']
     : ['Emp ID', 'Name', 'Dept', 'Role', 'Shift', 'Gross'];
 
   const rows = enriched.map(({ e, pay }) => {
@@ -291,7 +291,7 @@ export function parseBulkStaffInput(rawInput: string): BulkEmployeeDraft[] {
     const idxDept = hasHeader ? firstCols.findIndex((c) => /dept|department/.test(c)) : -1;
     const idxRole = hasHeader ? firstCols.findIndex((c) => /role|designation|title/.test(c)) : -1;
     const idxShift = hasHeader ? firstCols.findIndex((c) => /shift/.test(c)) : -1;
-    const idxGross = hasHeader ? firstCols.findIndex((c) => /gross|salary|pay|ctc/.test(c)) : -1;
+    const idxGross = hasHeader ? firstCols.findIndex((c) => /gross|salary|pay/.test(c)) : -1;
 
     return validateBulkDrafts(
       dataLines.map((line, i) => {
@@ -345,8 +345,8 @@ export function parseBulkStaffInput(rawInput: string): BulkEmployeeDraft[] {
     lines.map((line, idx) => {
       if (line.includes(' - ')) {
         const parts = line.split(' - ').map((p) => p.trim());
-        const grossMatch = line.match(/(?:₹|rs\.?\s*)?(\d[\d,]*k?)/i);
-        const gross = parseGross(parts.find((p) => /^\d|₹|rs/i.test(p)) ?? grossMatch?.[1] ?? 0);
+        const grossMatch = line.match(/(?:\$|usd\s*)?(\d[\d,]*k?)/i);
+        const gross = parseGross(parts.find((p) => /^\d|\$|usd/i.test(p)) ?? grossMatch?.[1] ?? 0);
         return {
           name: parts[0] ?? '',
           dept: normalizeDept(parts[1]),
@@ -358,16 +358,16 @@ export function parseBulkStaffInput(rawInput: string): BulkEmployeeDraft[] {
         };
       }
 
-      // Natural language line e.g. "Add Dr. Meera Iyer to Medical as Surgeon on Night shift salary 180000"
-      const salaryMatch = line.match(/(?:₹|rs\.?|salary|gross|pay)\s*[:=]?\s*([\d,]+k?)/i);
+      // Natural language line e.g. "Add Dr. Meera Iyer to Medical as Surgeon on Night shift salary $15000"
+      const salaryMatch = line.match(/(?:\$|usd|salary|gross|pay)\s*[:=]?\s*(?:\$|usd\s*)?([\d,]+k?)/i);
       const gross = parseGross(salaryMatch?.[1] ?? 0);
       const deptMatch = KNOWN_DEPTS.find((d) =>
         new RegExp(`\\b${d}\\b`, 'i').test(line)
       );
-      const roleMatch = line.match(/\bas\s+([a-z\s]+?)(?:\s+(?:on|in|for|salary|gross|₹|rs)|$)/i);
+      const roleMatch = line.match(/\bas\s+([a-z\s]+?)(?:\s+(?:on|in|for|salary|gross|\$|usd)|$)/i);
       const cleanName = line
         .replace(/^(?:add|hire|onboard)\s+/i, '')
-        .replace(/\s+(?:to|in|at|as|on|salary|gross|pay|₹|rs\.?).*$/i, '')
+        .replace(/\s+(?:to|in|at|as|on|salary|gross|pay|\$|usd).*$/i, '')
         .trim();
 
       return {

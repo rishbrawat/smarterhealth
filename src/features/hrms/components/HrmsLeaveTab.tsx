@@ -307,7 +307,7 @@ export function HrmsLeaveTab({
           </table>
         </div>
         <div className="px-4 py-3 border-t border-[var(--rule)] text-xs text-[var(--ink-muted)]">
-          Approving writes <b>L</b> (paid leave) or <b>A</b> (unpaid / loss of pay) onto the
+          Approving writes <b>L</b> (paid leave) or <b>A</b> (unpaid leave) onto the
           attendance grid, which flows directly into payroll.
         </div>
       </div>

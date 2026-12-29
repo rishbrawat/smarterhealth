@@ -6,7 +6,7 @@ import type {
   SalaryConfig,
 } from '../types/hrms.types';
 import { calculateMonthlyPayroll, type AttendanceOverrides } from '../utils/hrmsEngine';
-import { formatInr, formatMonthLabel } from '../utils/hrmsFormatters';
+import { formatUsd, formatMonthLabel } from '../utils/hrmsFormatters';
 
 interface HrmsSalarySetupTabProps {
   employees: HrmsEmployee[];
@@ -84,7 +84,7 @@ export function HrmsSalarySetupTab({
       return;
     }
     if (compMode === 'fix' && val > MAX_CURRENCY_AMOUNT) {
-      setCompError(`Fixed value cannot exceed ${formatInr(MAX_CURRENCY_AMOUNT)}.`);
+      setCompError(`Fixed value cannot exceed ${formatUsd(MAX_CURRENCY_AMOUNT)}.`);
       return;
     }
     setCompError(null);
@@ -122,7 +122,7 @@ export function HrmsSalarySetupTab({
               const nextHra = key === 'hra' ? clamped : salaryConfig.hra;
               if (nextBasic + nextHra > 100) {
                 setEarningsError(
-                  `Basic + HRA (${Number((nextBasic + nextHra).toFixed(2))}%) cannot exceed 100% — special allowance cannot be negative.`
+                  `Base Pay + Housing / Benefits (${Number((nextBasic + nextHra).toFixed(2))}%) cannot exceed 100% — differential / stipend cannot be negative.`
                 );
                 return;
               }
@@ -178,11 +178,11 @@ export function HrmsSalarySetupTab({
             <span className="font-normal text-[var(--ink-muted)]">(% of monthly gross)</span>
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {renderNumberField('basic', 'Basic', '%', 1, 100)}
-            {renderNumberField('hra', 'HRA', '%', 1, 100)}
+            {renderNumberField('basic', 'Base Pay', '%', 1, 100)}
+            {renderNumberField('hra', 'Housing / Benefits', '%', 1, 100)}
             <label className="block">
               <span className="mb-1 block text-xs text-[var(--ink-secondary)]">
-                Special allowance
+                Differential / Stipend
               </span>
               <div className="flex overflow-hidden rounded-md border border-[var(--rule)] bg-[var(--surface-subtle)]">
                 <input
@@ -198,7 +198,7 @@ export function HrmsSalarySetupTab({
           </div>
           {(earningsError || specialPct < 0) && (
             <div className="mt-3 rounded-md border border-[var(--alert-error-border)] bg-[var(--alert-error-bg)] px-3 py-2 text-xs text-[var(--alert-error-ink)]">
-              {earningsError ?? 'Basic + HRA exceed 100% — special allowance would be negative.'}
+              {earningsError ?? 'Base Pay + Housing / Benefits exceed 100% — differential / stipend would be negative.'}
             </div>
           )}
 
@@ -214,33 +214,33 @@ export function HrmsSalarySetupTab({
 
         <div className="bg-[var(--surface)] border border-[var(--rule)] rounded-lg p-5">
           <h3 className="mb-3 text-sm font-medium text-[var(--ink)]">Statutory deductions</h3>
-          {renderToggle('pfOn', 'Provident fund (PF)')}
+          {renderToggle('pfOn', 'Social Security (SS)')}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {renderNumberField('pf', 'PF rate (of basic)', '%', 1, 100)}
+            {renderNumberField('pf', 'Social Security rate (of base pay)', '%', 1, 100)}
             {renderNumberField('pfCap', 'Social Security cap', '$ / month', 1, MAX_CURRENCY_AMOUNT)}
           </div>
 
           <div className="mt-4 border-t border-dashed border-[var(--rule)] pt-4">
-            {renderToggle('esiOn', 'ESI')}
+            {renderToggle('esiOn', 'Medicare')}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {renderNumberField('esi', 'ESI rate', '%', 0.05, 100)}
+              {renderNumberField('esi', 'Medicare rate', '%', 0.05, 100)}
               {renderNumberField('esiLimit', 'Medicare applies if gross ≤', '$', 1, MAX_CURRENCY_AMOUNT)}
             </div>
           </div>
 
           <div className="mt-4 border-t border-dashed border-[var(--rule)] pt-4">
-            {renderToggle('ptOn', 'Professional tax')}
+            {renderToggle('ptOn', 'State / Benefits')}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {renderNumberField('pt', 'State / Benefit deduction', '$ / month', 1, MAX_CURRENCY_AMOUNT)}
+              {renderNumberField('pt', 'State / Benefits deduction', '$ / month', 1, MAX_CURRENCY_AMOUNT)}
               {renderNumberField('ptMin', 'Applies if earnings >', '$', 1, MAX_CURRENCY_AMOUNT)}
             </div>
           </div>
 
           <div className="mt-4 border-t border-dashed border-[var(--rule)] pt-4">
-            {renderToggle('tdsOn', 'Income tax (TDS)')}
+            {renderToggle('tdsOn', 'Federal Tax')}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {renderNumberField('std', 'Standard deduction', '$ / year', 1, MAX_CURRENCY_AMOUNT)}
-              {renderNumberField('cess', 'Cess', '%', 1, 100)}
+              {renderNumberField('cess', 'Local Surcharge', '%', 1, 100)}
             </div>
           </div>
         </div>
@@ -288,7 +288,7 @@ export function HrmsSalarySetupTab({
                       {c.mode === 'pct' ? '% of gross (pro-rated)' : 'Fixed per month'}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-[var(--ink)]">
-                      {c.mode === 'pct' ? `${c.val}%` : formatInr(c.val)}
+                      {c.mode === 'pct' ? `${c.val}%` : formatUsd(c.val)}
                     </td>
                     <td className="py-2.5 pl-3 text-right">
                       <button
@@ -389,19 +389,19 @@ export function HrmsSalarySetupTab({
             <div>
               <div className="text-xs text-[var(--ink-muted)]">Gross earnings</div>
               <div className="text-lg font-semibold tabular-nums text-[var(--ink)]">
-                {formatInr(preview.grossEarnings)}
+                {formatUsd(preview.grossEarnings)}
               </div>
             </div>
             <div>
               <div className="text-xs text-[var(--ink-muted)]">Deductions</div>
               <div className="text-lg font-semibold tabular-nums text-[var(--ink)]">
-                {formatInr(preview.totalDeductions)}
+                {formatUsd(preview.totalDeductions)}
               </div>
             </div>
             <div>
               <div className="text-xs text-[var(--ink-muted)]">Net pay</div>
               <div className="text-lg font-semibold tabular-nums text-[var(--accent)]">
-                {formatInr(preview.netPay)}
+                {formatUsd(preview.netPay)}
               </div>
             </div>
           </div>

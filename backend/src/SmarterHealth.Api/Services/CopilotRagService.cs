@@ -555,7 +555,7 @@ public sealed partial class CopilotRagService(
             {
                 if (isAdmin || isDoctor)
                 {
-                    sb.AppendLine($"- ID:{pa.PreAuthId} | {pa.ReferenceNumber} | {pa.Patient.FirstName} {pa.Patient.LastName} ({pa.Patient.MRN}) | {pa.ProcedureCode} ({pa.ProcedureDescription}) | Dx: {pa.DiagnosisCode} ({pa.DiagnosisDescription}) | Payer: {pa.InsuranceProvider} | Urgency: {pa.UrgencyLevel} | Status: {pa.Status} | ServiceDate: {pa.RequestedServiceDate:yyyy-MM-dd} | EstCost: {(pa.EstimatedCost.HasValue ? $"₹{pa.EstimatedCost.Value:0.00}" : "N/A")} | AuthCode: {pa.PayerAuthorizationCode ?? "N/A"}");
+                    sb.AppendLine($"- ID:{pa.PreAuthId} | {pa.ReferenceNumber} | {pa.Patient.FirstName} {pa.Patient.LastName} ({pa.Patient.MRN}) | {pa.ProcedureCode} ({pa.ProcedureDescription}) | Dx: {pa.DiagnosisCode} ({pa.DiagnosisDescription}) | Payer: {pa.InsuranceProvider} | Urgency: {pa.UrgencyLevel} | Status: {pa.Status} | ServiceDate: {pa.RequestedServiceDate:yyyy-MM-dd} | EstCost: {(pa.EstimatedCost.HasValue ? $"${pa.EstimatedCost.Value:0.00}" : "N/A")} | AuthCode: {pa.PayerAuthorizationCode ?? "N/A"}");
                 }
                 else
                 {
@@ -608,8 +608,8 @@ public sealed partial class CopilotRagService(
 
             var deptTotals = employees
                 .GroupBy(e => e.DepartmentName)
-                .Select(g => new { Dept = g.Key, Count = g.Count(), GrossInr = g.Sum(x => x.MonthlyGross) })
-                .OrderByDescending(x => x.GrossInr)
+                .Select(g => new { Dept = g.Key, Count = g.Count(), GrossUsd = g.Sum(x => x.MonthlyGross) })
+                .OrderByDescending(x => x.GrossUsd)
                 .ToList();
 
             var shiftCounts = employees
@@ -624,18 +624,18 @@ public sealed partial class CopilotRagService(
 
             sb.AppendLine();
             sb.AppendLine($"ACTIVE SYSTEM USERS: {staffUserCount}");
-            sb.AppendLine($"HRMS ACTIVE STAFF: {employees.Count}, TOTAL MONTHLY GROSS: ₹{totalMonthlyPayroll:N0}");
+            sb.AppendLine($"HRMS ACTIVE STAFF: {employees.Count}, TOTAL MONTHLY GROSS: ${totalMonthlyPayroll:N0}");
             sb.AppendLine("SHIFTS: " + string.Join(", ", shiftCounts.Select(s => $"{s.Shift}: {s.Count}")));
-            sb.AppendLine("DEPARTMENT PAYROLL (INR):");
+            sb.AppendLine("DEPARTMENT PAYROLL (USD):");
             foreach (var d in deptTotals)
             {
-                sb.AppendLine($"- {d.Dept}: {d.Count} staff | ₹{d.GrossInr:N0}/mo");
+                sb.AppendLine($"- {d.Dept}: {d.Count} staff | ${d.GrossUsd:N0}/mo");
             }
 
             sb.AppendLine($"MATCHED / ACTIVE EMPLOYEES (showing {matchedEmployees.Count} of {employees.Count}):");
             foreach (var e in matchedEmployees)
             {
-                sb.AppendLine($"- EmpID:{e.EmployeeId} | {e.EmployeeCode} | {e.FullName} | {e.DepartmentName} | {e.RoleTitle} | {e.ShiftType} | ₹{e.MonthlyGross:N0}/mo");
+                sb.AppendLine($"- EmpID:{e.EmployeeId} | {e.EmployeeCode} | {e.FullName} | {e.DepartmentName} | {e.RoleTitle} | {e.ShiftType} | ${e.MonthlyGross:N0}/mo");
             }
 
             if (leaves.Count > 0)
@@ -684,23 +684,23 @@ public sealed partial class CopilotRagService(
             if (deptTotals.Count > 0)
             {
                 charts.Add(new RagChartItem(
-                    "Monthly Payroll by Department (₹)",
+                    "Monthly Payroll by Department ($)",
                     "bar",
                     "Active HRMS staff gross salary",
                     deptTotals.Select(d => d.Dept).ToList(),
-                    deptTotals.Select(d => (double)d.GrossInr).ToList(),
-                    "INR"));
+                    deptTotals.Select(d => (double)d.GrossUsd).ToList(),
+                    "USD"));
             }
 
             if (employees.Count > 0 && plan.PrimaryIntent == "hrms")
             {
                 defaultTable = new RagTableItem(
                     "HRMS Department Payroll Summary",
-                    ["Department", "Headcount", "Monthly Gross (INR)"],
-                    deptTotals.Select(d => (IReadOnlyList<string>)[d.Dept, d.Count.ToString(), $"₹{d.GrossInr:N0}"]).ToList());
+                    ["Department", "Headcount", "Monthly Gross (USD)"],
+                    deptTotals.Select(d => (IReadOnlyList<string>)[d.Dept, d.Count.ToString(), $"${d.GrossUsd:N0}"]).ToList());
             }
 
-            summaryParts.Add($"HRMS has {employees.Count} active staff (₹{totalMonthlyPayroll:N0}/mo gross) and {leaves.Count(l => l.Status == "Pending")} pending leave request(s).");
+            summaryParts.Add($"HRMS has {employees.Count} active staff (${totalMonthlyPayroll:N0}/mo gross) and {leaves.Count(l => l.Status == "Pending")} pending leave request(s).");
         }
 
         if (summaryParts.Count == 0)

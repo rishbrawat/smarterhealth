@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using SmarterHealth.Api.Services;
 using SmarterHealth.Application.Abstractions.Hrms;
 using SmarterHealth.Application.Common.Behaviors;
 using SmarterHealth.Application.Features.Auth;
+using SmarterHealth.Domain.Entities;
 using SmarterHealth.Domain.Enums;
 
 namespace SmarterHealth.Api.Services.Copilot;
@@ -177,13 +179,13 @@ public sealed partial class CopilotActionExecutor
 
             if (gross > MaxEmployeeGross)
             {
-                errors.Add($"Row {i + 1}: monthlyGross cannot exceed ₹{MaxEmployeeGross:N0}.");
+                errors.Add($"Row {i + 1}: monthlyGross cannot exceed ${MaxEmployeeGross:N0}.");
                 continue;
             }
 
-            if (gross > MaxAllowedMonthlyGrossInr)
+            if (gross > MaxAllowedMonthlyGrossUsd)
             {
-                errors.Add($"Row {i + 1}: monthlyGross (₹{gross:N0}) exceeds the ₹{MaxAllowedMonthlyGrossInr:N0}/month Scopilot limit.");
+                errors.Add($"Row {i + 1}: monthlyGross (${gross:N0}) exceeds the ${MaxAllowedMonthlyGrossUsd:N0}/month Scopilot limit.");
                 continue;
             }
 
@@ -447,6 +449,141 @@ public sealed partial class CopilotActionExecutor
                 ["userId"] = u.UserId.ToString(),
                 ["email"] = u.Email
             });
+    }
+
+    private async Task<ExecutionOutcome> ExecuteUpdateUserRoleAsync(
+        IReadOnlyDictionary<string, string> p,
+        string actualRole,
+        CancellationToken ct)
+    {
+        if (!string.Equals(actualRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ExecutionOutcome(false, "Only Administrators can update user roles.");
+        }
+
+        var roleName = CopilotActionCatalog.NormalizeUserRole(GetParam(p, "role"));
+        if (roleName is null || !UserRoles.All.Contains(roleName))
+        {
+            return new ExecutionOutcome(false, "role must be one of: Admin, Doctor, FrontDesk, Patient.");
+        }
+
+        var targetUser = await FindMutableUserAsync(p, ct);
+        if (targetUser is null)
+        {
+            return new ExecutionOutcome(false, "Target user account was not found (provide a valid email or userId).");
+        }
+
+        if (currentUser.UserId.HasValue &&
+            targetUser.UserId == currentUser.UserId.Value &&
+            !string.Equals(roleName, UserRoles.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ExecutionOutcome(false, "You cannot remove your own Administrator role.");
+        }
+
+        var targetRole = await writeDb.Roles
+            .FirstOrDefaultAsync(r => r.RoleName == roleName, ct);
+        if (targetRole is null)
+        {
+            return new ExecutionOutcome(false, $"Role '{roleName}' does not exist in the database.");
+        }
+
+        var hasDepartment = p.TryGetValue("department", out var rawDept);
+        var previousRole = targetUser.Role?.RoleName ?? "Unknown";
+        targetUser.ChangeRole(targetRole.RoleId, rawDept, updateDepartment: hasDepartment);
+        await writeDb.SaveChangesAsync(ct);
+
+        var summary = new
+        {
+            email = targetUser.Email,
+            fullName = targetUser.FullName,
+            previousRole,
+            role = targetRole.RoleName,
+            department = targetUser.Department,
+            isActive = targetUser.IsActive
+        };
+
+        return new ExecutionOutcome(
+            true,
+            $"Updated {targetUser.FullName} ({targetUser.Email}) role from {previousRole} to {targetRole.RoleName}.",
+            summary,
+            targetUser.Email,
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["email"] = targetUser.Email,
+                ["role"] = targetRole.RoleName
+            });
+    }
+
+    private async Task<ExecutionOutcome> ExecuteSetUserStatusAsync(
+        IReadOnlyDictionary<string, string> p,
+        string actualRole,
+        CancellationToken ct)
+    {
+        if (!string.Equals(actualRole, UserRoles.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ExecutionOutcome(false, "Only Administrators can activate or deactivate user accounts.");
+        }
+
+        var rawActive = GetParam(p, "isActive");
+        if (!bool.TryParse(rawActive, out var isActive))
+        {
+            return new ExecutionOutcome(false, "isActive must be 'true' or 'false'.");
+        }
+
+        var targetUser = await FindMutableUserAsync(p, ct);
+        if (targetUser is null)
+        {
+            return new ExecutionOutcome(false, "Target user account was not found (provide a valid email or userId).");
+        }
+
+        if (!isActive && currentUser.UserId.HasValue && targetUser.UserId == currentUser.UserId.Value)
+        {
+            return new ExecutionOutcome(false, "You cannot deactivate your own account.");
+        }
+
+        targetUser.SetActive(isActive);
+        await writeDb.SaveChangesAsync(ct);
+
+        var stateLabel = isActive ? "Activated" : "Deactivated";
+        return new ExecutionOutcome(
+            true,
+            $"{stateLabel} account for {targetUser.FullName} ({targetUser.Email}).",
+            new
+            {
+                email = targetUser.Email,
+                fullName = targetUser.FullName,
+                role = targetUser.Role?.RoleName,
+                isActive = targetUser.IsActive
+            },
+            targetUser.Email,
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["email"] = targetUser.Email,
+                ["isActive"] = targetUser.IsActive ? "true" : "false"
+            });
+    }
+
+    private async Task<User?> FindMutableUserAsync(
+        IReadOnlyDictionary<string, string> p,
+        CancellationToken ct)
+    {
+        var email = GetParam(p, "email")?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrWhiteSpace(email))
+        {
+            return await writeDb.Users
+                .Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.Email == email, ct);
+        }
+
+        var rawId = GetParam(p, "userId");
+        if (Guid.TryParse(rawId, out var userId))
+        {
+            return await writeDb.Users
+                .Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.UserId == userId, ct);
+        }
+
+        return null;
     }
 
     private Task<ExecutionOutcome> ExecutePrepareBulkExportAsync(

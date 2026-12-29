@@ -59,7 +59,7 @@ public static partial class CopilotTools
                 new("diagnosisDescription", "STRING", "Diagnosis description."),
                 new("urgencyLevel", "STRING", "Urgency level.", ["Routine", "Urgent", "Emergent"]),
                 new("requestedServiceDate", "STRING", "Requested service date in yyyy-MM-dd format."),
-                new("estimatedCost", "NUMBER", "Estimated cost in INR (₹)."),
+                new("estimatedCost", "NUMBER", "Estimated cost in USD ($)."),
                 new("clinicalNotes", "STRING", "Clinical justification / notes."),
                 new("insuranceProvider", "STRING", "Insurance provider name."),
                 new("policyNumber", "STRING", "Insurance policy number."),
@@ -167,7 +167,7 @@ public static partial class CopilotTools
                 new("departmentName", "STRING", "Department name (e.g. Nursing, Administration, ICU, Cardiology)."),
                 new("roleTitle", "STRING", "Job role or title (e.g. Nurse, Admin, Physician)."),
                 new("shiftType", "STRING", "Shift type.", ["Day", "Night"]),
-                new("monthlyGross", "NUMBER", "Monthly gross salary in INR (₹, numeric, > 0)."),
+                new("monthlyGross", "NUMBER", "Monthly gross salary in USD ($, numeric, > 0)."),
                 new("employeeCode", "STRING", "Optional employee code (auto-assigned if omitted)."),
                 new("email", "STRING", "Optional work email."),
                 new("phone", "STRING", "Optional phone number."),
@@ -186,7 +186,7 @@ public static partial class CopilotTools
                 new("departmentName", "STRING", "Department name."),
                 new("roleTitle", "STRING", "Role title."),
                 new("shiftType", "STRING", "Shift type.", ["Day", "Night"]),
-                new("monthlyGross", "NUMBER", "Monthly gross salary in INR (₹)."),
+                new("monthlyGross", "NUMBER", "Monthly gross salary in USD ($)."),
                 new("email", "STRING", "Email address."),
                 new("phone", "STRING", "Phone number."),
                 new("joiningDate", "STRING", "Joining date (yyyy-MM-dd).")
@@ -282,6 +282,27 @@ public static partial class CopilotTools
             ["fullName", "email", "password", "role"]),
 
         new(
+            CopilotActionCatalog.AdminUserUpdateRole,
+            "admin_user_update_role",
+            "Propose changing an existing SmarterHealth account's role or department (Admin only, high risk).",
+            [
+                new("email", "STRING", "User email address."),
+                new("role", "STRING", "New account role.", ["Admin", "Doctor", "FrontDesk", "Patient"]),
+                new("department", "STRING", "Optional updated department.")
+            ],
+            ["email", "role"]),
+
+        new(
+            CopilotActionCatalog.AdminUserSetStatus,
+            "admin_user_set_status",
+            "Propose activating or deactivating an existing SmarterHealth account (Admin only, high risk).",
+            [
+                new("email", "STRING", "User email address."),
+                new("isActive", "STRING", "Account status (true = active, false = deactivated).", ["true", "false"])
+            ],
+            ["email", "isActive"]),
+
+        new(
             CopilotActionCatalog.ExportBulk,
             "export_bulk",
             "Propose preparing a role-scoped full-database CSV, JSON, Excel (XLSX), or PDF export.",
@@ -301,7 +322,7 @@ public static partial class CopilotTools
     private static readonly SlashCommandSpec[] SlashSpecs =
     [
         new("/help", "Help", "Show available slash commands for your current role and settings.", "/help", null, IsHelp: true),
-        new("/add-employee", "Add Employee", "Create a new HRMS staff record (confirmation required).", "/add-employee name=\"Jane Doe\" dept=\"Nursing\" role=\"Nurse\" shift=\"Day\" gross=65000", CopilotActionCatalog.HrmsEmployeeCreate),
+        new("/add-employee", "Add Employee", "Create a new HRMS staff record (confirmation required).", "/add-employee name=\"Jane Doe\" dept=\"Nursing\" role=\"Nurse\" shift=\"Day\" gross=8500", CopilotActionCatalog.HrmsEmployeeCreate),
         new("/register-patient", "Register Patient", "Register a new patient chart (confirmation required).", "/register-patient firstName=\"John\" lastName=\"Doe\" dob=\"1990-01-15\" gender=\"Male\" phone=\"555-0100\"", CopilotActionCatalog.PatientRegister),
         new("/update-patient", "Update Patient", "Update an existing patient's fields (confirmation required).", "/update-patient mrn=\"MRN-...\" phone=\"555-0199\"", CopilotActionCatalog.PatientUpdate),
         new("/create-preauth", "Create Pre-Auth", "Submit a new insurance pre-authorization (confirmation required).", "/create-preauth mrn=\"MRN-...\" cpt=\"72148\" cptDesc=\"Lumbar Spine MRI\" icd=\"M54.5\" icdDesc=\"Low back pain\" urgency=\"Routine\" date=\"YYYY-MM-DD\"", CopilotActionCatalog.PreAuthCreate),
@@ -310,7 +331,10 @@ public static partial class CopilotTools
         new("/apply-leave", "Apply Leave", "Submit a new HRMS leave request (confirmation required).", "/apply-leave empId=\"E101\" type=\"Casual\" from=\"YYYY-MM-DD\" to=\"YYYY-MM-DD\" reason=\"Personal errand\"", CopilotActionCatalog.HrmsLeaveCreate),
         new("/decide-leave", "Decide Leave", "Approve or reject a leave request (confirmation required).", "/decide-leave leaveId=1 approved=true", CopilotActionCatalog.HrmsLeaveDecide),
         new("/set-payroll", "Set Payroll Status", "Update payroll month workflow status (confirmation required).", "/set-payroll month=\"YYYY-MM\" status=\"locked\"", CopilotActionCatalog.HrmsPayrollUpdateStatus),
-        new("/remember", "Remember Note", "Save a persistent cross-chat memory note.", "/remember category=\"preference\" content=\"Always show salaries in INR (₹)\"", null, IsMemory: true),
+        new("/register-user", "Register User", "Create a new login account (Admin only, confirmation required).", "/register-user fullName=\"Jane Doe\" email=\"jane@clinic.org\" password=\"\" role=\"Doctor\" dept=\"Cardiology\"", CopilotActionCatalog.AdminUserRegister),
+        new("/set-user-role", "Set User Role", "Change an existing user's role or department (Admin only, confirmation required).", "/set-user-role email=\"user@clinic.org\" role=\"Doctor\" dept=\"Cardiology\"", CopilotActionCatalog.AdminUserUpdateRole),
+        new("/set-user-status", "Set User Status", "Activate or deactivate a login account (Admin only, confirmation required).", "/set-user-status email=\"user@clinic.org\" active=false", CopilotActionCatalog.AdminUserSetStatus),
+        new("/remember", "Remember Note", "Save a persistent cross-chat memory note.", "/remember category=\"preference\" content=\"Always show salaries in USD ($)\"", null, IsMemory: true),
         new("/export", "Export Dataset", "Prepare a full-database CSV, JSON, Excel (XLSX), or PDF export (confirmation required).", "/export dataset=\"patients\" format=\"pdf\"", CopilotActionCatalog.ExportBulk)
     ];
 
@@ -450,7 +474,7 @@ public static partial class CopilotTools
 
     /// <summary>
     /// Fallback sanitizer for non-compliant model text that leaks pseudo-tags such as
-    /// <c>[ACTION: hrms.employee.create | Name: tester3 | Role: Admin | Salary: ₹65,000/mo]</c>
+    /// <c>[ACTION: hrms.employee.create | Name: tester3 | Role: Admin | Salary: $8,500/mo]</c>
     /// instead of emitting a native Gemini <c>functionCall</c>. Always strips the leaked tag from
     /// user-facing text and, when permitted, converts it into a validated <see cref="CopilotActionProposalDto"/>.
     /// </summary>
@@ -684,7 +708,7 @@ public static partial class CopilotTools
 
         if (string.IsNullOrWhiteSpace(content))
         {
-            // Allow shorthand: /remember Always format salaries in INR (₹)
+            // Allow shorthand: /remember Always format salaries in USD ($)
             if (args.Count == 0 && !string.IsNullOrWhiteSpace(argText))
             {
                 content = argText.Trim().Trim('"', '\'');
@@ -693,7 +717,7 @@ public static partial class CopilotTools
             else
             {
                 return new SlashCommandResult(
-                    Reply: "Missing required parameter `content` for `/remember`.\n\n**Usage:**\n```\n/remember category=\"preference\" content=\"Always show salaries in INR (₹)\"\n```",
+                    Reply: "Missing required parameter `content` for `/remember`.\n\n**Usage:**\n```\n/remember category=\"preference\" content=\"Always show salaries in USD ($)\"\n```",
                     ReportTitle: "Remember Note — Missing Parameters",
                     IsError: true);
             }
@@ -751,7 +775,7 @@ public static partial class CopilotTools
                     if (!decimal.TryParse(cleaned, NumberStyles.Number, CultureInfo.InvariantCulture, out var grossVal) ||
                         grossVal <= 0 || grossVal > 10_000_000m)
                     {
-                        return "Parameter `gross` must be a positive INR amount up to ₹10,000,000.";
+                        return "Parameter `gross` must be a positive USD amount up to $10,000,000.";
                     }
                     args["monthlyGross"] = grossVal.ToString(CultureInfo.InvariantCulture);
                 }
@@ -991,8 +1015,7 @@ public static partial class CopilotTools
     {
         var stripped = CurrencySuffixRegex().Replace(raw.Trim(), string.Empty);
         stripped = CurrencyPrefixRegex().Replace(stripped, string.Empty);
-        stripped = stripped.Replace("₹", string.Empty, StringComparison.Ordinal)
-                           .Replace("$", string.Empty, StringComparison.Ordinal)
+        stripped = stripped.Replace("$", string.Empty, StringComparison.Ordinal)
                            .Replace(",", string.Empty, StringComparison.Ordinal)
                            .Replace(" ", string.Empty, StringComparison.Ordinal)
                            .Trim();
@@ -1027,9 +1050,9 @@ public static partial class CopilotTools
     [GeneratedRegex(@"(?<key>[a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:""(?<dq>[^""]*)""|'(?<sq>[^']*)'|(?<bare>\S+))")]
     private static partial Regex KeyValueArgRegex();
 
-    [GeneratedRegex(@"^\s*(?:inr|rs\.?|₹|\$)\s*", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^\s*(?:usd(?![a-zA-Z])|\$)\s*", RegexOptions.IgnoreCase)]
     private static partial Regex CurrencyPrefixRegex();
 
-    [GeneratedRegex(@"\s*(?:(?:inr|rs\.?|usd)\s*)?(?:/\s*(?:mo|month|yr|year)|per\s+month)\s*$|\s*(?:inr|rs\.?|usd)\s*$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\s*(?:(?<![a-zA-Z])usd\s*)?(?:/\s*(?:mo|month|yr|year)|per\s+month)\s*$|\s*(?<![a-zA-Z])usd\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex CurrencySuffixRegex();
 }

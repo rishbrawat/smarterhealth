@@ -343,11 +343,11 @@ public sealed class CopilotToolsAndCatalogTests
     }
 
     [Fact]
-    public void BuildGeminiToolsPayload_Admin_ExposesAllSixteenTools()
+    public void BuildGeminiToolsPayload_Admin_ExposesAllEighteenTools()
     {
         var names = ExtractFunctionNames(CopilotTools.BuildGeminiToolsPayload(UserRoles.Admin, writeAccessEnabled: true));
 
-        Assert.Equal(16, names.Count);
+        Assert.Equal(18, names.Count);
         Assert.Contains("preauth_create", names);
         Assert.Contains("preauth_update_status", names);
         Assert.Contains("patient_register", names);
@@ -363,6 +363,8 @@ public sealed class CopilotToolsAndCatalogTests
         Assert.Contains("hrms_attendance_bulk_upsert", names);
         Assert.Contains("hrms_payroll_update_status", names);
         Assert.Contains("admin_user_register", names);
+        Assert.Contains("admin_user_update_role", names);
+        Assert.Contains("admin_user_set_status", names);
         Assert.Contains("export_bulk", names);
     }
 

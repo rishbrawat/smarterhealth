@@ -97,6 +97,8 @@ public sealed class CopilotActionTests
         new(
             sender: null!,
             readDb: null!,
+            writeDb: null!,
+            currentUser: null!,
             hrmsEmployees: employees,
             hrmsLeaves: null!,
             hrmsAttendance: null!,
@@ -249,13 +251,12 @@ public sealed class CopilotActionTests
     }
 
     [Theory]
-    [InlineData("₹1,50,000", "150000", 150000)]
-    [InlineData("INR 85,500.50", "85500.50", 85500.50)]
-    [InlineData("Rs. 1,25,000", "125000", 125000)]
-    [InlineData("Rs 65000", "65000", 65000)]
     [InlineData("$12,500", "12500", 12500)]
-    [InlineData("  ₹  2,00,000  ", "200000", 200000)]
-    public void CurrencyHelpers_StripDecoratorsAndParseInrFormats(string raw, string expectedStripped, double expectedAmount)
+    [InlineData("USD 85,500.50", "85500.50", 85500.50)]
+    [InlineData("usd 65000", "65000", 65000)]
+    [InlineData("  $  200,000  ", "200000", 200000)]
+    [InlineData("12,500.75", "12500.75", 12500.75)]
+    public void CurrencyHelpers_StripDecoratorsAndParseUsdFormats(string raw, string expectedStripped, double expectedAmount)
     {
         Assert.Equal(expectedStripped, CopilotActionExecutor.StripCurrencyDecorators(raw));
         Assert.Equal((decimal)expectedAmount, CopilotActionExecutor.ParseCurrencyAmount(raw));
@@ -267,15 +268,19 @@ public sealed class CopilotActionTests
     [InlineData("   ")]
     [InlineData("100cars")]
     [InlineData("abc")]
-    public void ParseCurrencyAmount_RejectsBlankAndMalformedStrings(string? raw)
+    [InlineData("₹1,50,000")]
+    [InlineData("INR 85,500")]
+    [InlineData("Rs. 65,000")]
+    [InlineData("Rs 65000")]
+    public void ParseCurrencyAmount_RejectsBlankMalformedAndNonUsdStrings(string? raw)
     {
         Assert.Null(CopilotActionExecutor.ParseCurrencyAmount(raw));
     }
 
     [Fact]
-    public async Task ExecuteCreateEmployee_EnforcesMaxAllowedMonthlyGrossInrCap()
+    public async Task ExecuteCreateEmployee_EnforcesMaxAllowedMonthlyGrossUsdCapAndRejectsNonUsd()
     {
-        Assert.Equal(2_000_000m, CopilotActionExecutor.MaxAllowedMonthlyGrossInr);
+        Assert.Equal(250_000m, CopilotActionExecutor.MaxAllowedMonthlyGrossUsd);
 
         var repo = new FakeHrmsEmployeeRepository();
         var executor = CreateExecutor(repo);
@@ -283,11 +288,11 @@ public sealed class CopilotActionTests
         var allowed = await executor.DispatchActionAsync(
             MakeProposal(CopilotActionCatalog.HrmsEmployeeCreate, new Dictionary<string, string>
             {
-                ["fullName"] = "Dr. Ananya Sen",
+                ["fullName"] = "Dr. Claire Bennett",
                 ["departmentName"] = "Cardiology",
                 ["roleTitle"] = "Senior Surgeon",
                 ["shiftType"] = "Day",
-                ["monthlyGross"] = "₹18,50,000"
+                ["monthlyGross"] = "$185,000"
             }),
             UserRoles.Admin,
             UserRoles.Admin,
@@ -296,7 +301,24 @@ public sealed class CopilotActionTests
 
         Assert.True(allowed.Success);
         Assert.Single(repo.CreateCalls);
-        Assert.Equal(1_850_000m, repo.CreateCalls[0].Gross);
+        Assert.Equal(185_000m, repo.CreateCalls[0].Gross);
+
+        var nonUsd = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeCreate, new Dictionary<string, string>
+            {
+                ["fullName"] = "Wrong Currency",
+                ["departmentName"] = "Admin",
+                ["roleTitle"] = "Staff",
+                ["shiftType"] = "Day",
+                ["monthlyGross"] = "₹1,50,000"
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.False(nonUsd.Success);
+        Assert.Single(repo.CreateCalls);
 
         var overCap = await executor.DispatchActionAsync(
             MakeProposal(CopilotActionCatalog.HrmsEmployeeCreate, new Dictionary<string, string>
@@ -305,7 +327,7 @@ public sealed class CopilotActionTests
                 ["departmentName"] = "Executive",
                 ["roleTitle"] = "Director",
                 ["shiftType"] = "Day",
-                ["monthlyGross"] = "INR 25,00,000"
+                ["monthlyGross"] = "USD 300,000"
             }),
             UserRoles.Admin,
             UserRoles.Admin,
@@ -313,8 +335,8 @@ public sealed class CopilotActionTests
             CancellationToken.None);
 
         Assert.False(overCap.Success);
-        Assert.Contains("₹", overCap.Message);
-        Assert.Contains($"{2_000_000m:N0}", overCap.Message);
+        Assert.Contains("$", overCap.Message);
+        Assert.Contains($"{250_000m:N0}", overCap.Message);
         Assert.Single(repo.CreateCalls);
 
         var overCeiling = await executor.DispatchActionAsync(
@@ -324,7 +346,7 @@ public sealed class CopilotActionTests
                 ["departmentName"] = "Admin",
                 ["roleTitle"] = "Staff",
                 ["shiftType"] = "Day",
-                ["monthlyGross"] = "Rs. 1,20,00,000"
+                ["monthlyGross"] = "$12,000,000"
             }),
             UserRoles.Admin,
             UserRoles.Admin,
@@ -332,42 +354,60 @@ public sealed class CopilotActionTests
             CancellationToken.None);
 
         Assert.False(overCeiling.Success);
-        Assert.Contains("₹", overCeiling.Message);
+        Assert.Contains("$", overCeiling.Message);
         Assert.Contains($"{10_000_000m:N0}", overCeiling.Message);
         Assert.Single(repo.CreateCalls);
     }
 
     [Fact]
-    public async Task ExecuteBulkCreateEmployees_ParsesInrAndBlocksRowsAboveCap()
+    public async Task ExecuteBulkCreateEmployees_ParsesUsdAndBlocksRowsAboveCapOrNonUsd()
     {
         var repo = new FakeHrmsEmployeeRepository();
         var executor = CreateExecutor(repo);
 
-        var blockedJson = """
+        var blockedCapJson = """
             [
-              {"fullName":"Valid Nurse","departmentName":"ICU","roleTitle":"Nurse","shiftType":"Day","monthlyGross":"Rs. 1,20,000"},
-              {"fullName":"Too Expensive","departmentName":"Admin","roleTitle":"Exec","shiftType":"Day","monthlyGross":"₹25,00,000"}
+              {"fullName":"Valid Nurse","departmentName":"ICU","roleTitle":"Nurse","shiftType":"Day","monthlyGross":"$12,000"},
+              {"fullName":"Too Expensive","departmentName":"Admin","roleTitle":"Exec","shiftType":"Day","monthlyGross":"USD 300,000"}
             ]
             """;
-        var blocked = await executor.DispatchActionAsync(
+        var blockedCap = await executor.DispatchActionAsync(
             MakeProposal(CopilotActionCatalog.HrmsEmployeeBulkCreate, new Dictionary<string, string>
             {
-                ["itemsJson"] = blockedJson
+                ["itemsJson"] = blockedCapJson
             }),
             UserRoles.Admin,
             UserRoles.Admin,
             clientIp: null,
             CancellationToken.None);
 
-        Assert.False(blocked.Success);
-        Assert.Contains("₹", blocked.Message);
-        Assert.Contains($"{2_000_000m:N0}", blocked.Message);
+        Assert.False(blockedCap.Success);
+        Assert.Contains("$", blockedCap.Message);
+        Assert.Contains($"{250_000m:N0}", blockedCap.Message);
+        Assert.Empty(repo.BulkCreateCalls);
+
+        var blockedNonUsdJson = """
+            [
+              {"fullName":"Wrong Currency","departmentName":"ICU","roleTitle":"Nurse","shiftType":"Day","monthlyGross":"₹1,20,000"}
+            ]
+            """;
+        var blockedNonUsd = await executor.DispatchActionAsync(
+            MakeProposal(CopilotActionCatalog.HrmsEmployeeBulkCreate, new Dictionary<string, string>
+            {
+                ["itemsJson"] = blockedNonUsdJson
+            }),
+            UserRoles.Admin,
+            UserRoles.Admin,
+            clientIp: null,
+            CancellationToken.None);
+
+        Assert.False(blockedNonUsd.Success);
         Assert.Empty(repo.BulkCreateCalls);
 
         var validJson = """
             [
-              {"fullName":"Valid Nurse","departmentName":"ICU","roleTitle":"Nurse","shiftType":"Day","monthlyGross":"Rs. 1,20,000"},
-              {"fullName":"Lab Tech","departmentName":"Pathology","roleTitle":"Technician","shiftType":"Night","monthlyGross":"INR 95,000"}
+              {"fullName":"Valid Nurse","departmentName":"ICU","roleTitle":"Nurse","shiftType":"Day","monthlyGross":"$12,000"},
+              {"fullName":"Lab Tech","departmentName":"Pathology","roleTitle":"Technician","shiftType":"Night","monthlyGross":"USD 9,500"}
             ]
             """;
         var ok = await executor.DispatchActionAsync(
@@ -382,13 +422,13 @@ public sealed class CopilotActionTests
 
         Assert.True(ok.Success);
         Assert.Single(repo.BulkCreateCalls);
-        Assert.Equal(new[] { 120_000m, 95_000m }, repo.BulkCreateCalls[0].Select(i => i.MonthlyGross));
+        Assert.Equal(new[] { 12_000m, 9_500m }, repo.BulkCreateCalls[0].Select(i => i.MonthlyGross));
     }
 
     [Theory]
-    [InlineData("₹1,20,000", 120_000)]
-    [InlineData("₹75,000", 75_000)]
-    [InlineData("Rs. 1", 1)]
+    [InlineData("$120,000", 120_000)]
+    [InlineData("$75,000", 75_000)]
+    [InlineData("USD 1", 1)]
     public async Task ExecuteUpdateEmployee_BlocksBothSalaryIncreasesAndDecreases(string newSalary, int expectedNewAmount)
     {
         var repo = new FakeHrmsEmployeeRepository();
@@ -420,8 +460,8 @@ public sealed class CopilotActionTests
 
         Assert.False(outcome.Success);
         Assert.Contains("Salary safety blocked this change", outcome.Message);
-        Assert.Contains($"₹{100_000m:N0}", outcome.Message);
-        Assert.Contains($"₹{expectedNewAmount:N0}", outcome.Message);
+        Assert.Contains($"${100_000m:N0}", outcome.Message);
+        Assert.Contains($"${expectedNewAmount:N0}", outcome.Message);
         Assert.Empty(repo.UpdateCalls);
     }
 
@@ -467,7 +507,7 @@ public sealed class CopilotActionTests
             {
                 ["employeeCode"] = "E101",
                 ["roleTitle"] = "ICU Lead Nurse",
-                ["monthlyGross"] = "₹1,00,000.00"
+                ["monthlyGross"] = "$100,000.00"
             }),
             UserRoles.Admin,
             UserRoles.Admin,
@@ -481,18 +521,34 @@ public sealed class CopilotActionTests
     }
 
     [Theory]
-    [InlineData("₹65,000/mo", "65000")]
-    [InlineData("Rs. 1,25,000/mo", "125000")]
-    [InlineData("INR 80,000", "80000")]
-    public void CopilotTools_TryParseSlashCommand_AddEmployeeStripsInrDecorators(string rawGross, string expectedGross)
+    [InlineData("$8,500/mo", "8500")]
+    [InlineData("USD 12,500/mo", "12500")]
+    [InlineData("6500", "6500")]
+    public void CopilotTools_TryParseSlashCommand_AddEmployeeStripsUsdDecorators(string rawGross, string expectedGross)
     {
         var result = CopilotTools.TryParseSlashCommand(
-            $"/add-employee name=\"Asha\" dept=\"ICU\" role=\"Nurse\" shift=\"Day\" gross=\"{rawGross}\"",
+            $"/add-employee name=\"Claire\" dept=\"ICU\" role=\"Nurse\" shift=\"Day\" gross=\"{rawGross}\"",
             UserRoles.Admin,
             writeAccessEnabled: true);
 
         Assert.NotNull(result);
         Assert.False(result!.IsError);
         Assert.Equal(expectedGross, result.ProposedAction!.Parameters["monthlyGross"]);
+    }
+
+    [Theory]
+    [InlineData("₹65,000/mo")]
+    [InlineData("INR 80,000")]
+    [InlineData("Rs. 1,25,000/mo")]
+    public void CopilotTools_TryParseSlashCommand_AddEmployeeRejectsNonUsdCurrencies(string rawGross)
+    {
+        var result = CopilotTools.TryParseSlashCommand(
+            $"/add-employee name=\"Claire\" dept=\"ICU\" role=\"Nurse\" shift=\"Day\" gross=\"{rawGross}\"",
+            UserRoles.Admin,
+            writeAccessEnabled: true);
+
+        Assert.NotNull(result);
+        Assert.True(result!.IsError);
+        Assert.Null(result.ProposedAction);
     }
 }

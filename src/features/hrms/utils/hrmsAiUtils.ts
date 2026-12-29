@@ -10,12 +10,12 @@ import {
   getMonthlyAttendanceSummary,
   type AttendanceOverrides,
 } from './hrmsEngine';
-import { formatInr, formatMonthLabel } from './hrmsFormatters';
+import { formatUsd, formatMonthLabel } from './hrmsFormatters';
 
 export interface HrmsAnomaly {
   id: string;
   severity: 'high' | 'medium' | 'low';
-  category: 'LOP' | 'Punctuality' | 'Overtime' | 'Staffing';
+  category: 'Unpaid' | 'Punctuality' | 'Overtime' | 'Staffing';
   employeeId?: string;
   employeeName?: string;
   title: string;
@@ -76,11 +76,11 @@ export function detectHrmsAnomalies(
       anomalies.push({
         id: `lop-${emp.id}`,
         severity: 'high',
-        category: 'LOP',
+        category: 'Unpaid',
         employeeId: emp.id,
         employeeName: emp.name,
-        title: `High Loss of Pay (${p.attendance.lop} days)`,
-        detail: `${emp.name} (${emp.dept}) has ${p.attendance.lop} LOP days, reducing net pay by ${formatInr(p.lopAmount)}.`,
+        title: `High Unpaid Leave (${p.attendance.lop} days)`,
+        detail: `${emp.name} (${emp.dept}) has ${p.attendance.lop} unpaid days, reducing net pay by ${formatUsd(p.lopAmount)}.`,
         suggestedAction: 'Review attendance regularization or convert eligible days to Paid Leave.',
       });
     }
@@ -104,7 +104,7 @@ export function detectHrmsAnomalies(
         employeeId: emp.id,
         employeeName: emp.name,
         title: `Overtime Spike (${p.attendance.ot} hrs)`,
-        detail: `${emp.name} logged ${p.attendance.ot} OT hours (${formatInr(p.overtime)} extra payout).`,
+        detail: `${emp.name} logged ${p.attendance.ot} OT hours (${formatUsd(p.overtime)} extra payout).`,
         suggestedAction: 'Check if department shift roster needs rebalancing.',
       });
     }
@@ -255,11 +255,11 @@ export function generateHrMemo(
     return [
       `EXECUTIVE PAYROLL BRIEF – ${formatMonthLabel(month).toUpperCase()}`,
       `• Headcount Processed: ${employees.length} active staff`,
-      `• Total Gross Earnings: ${formatInr(totalGross)}`,
-      `• Total Net Payable: ${formatInr(totalNet)}`,
-      `• Total LOP Days: ${totalLop}`,
+      `• Total Gross Earnings: ${formatUsd(totalGross)}`,
+      `• Total Net Payable: ${formatUsd(totalNet)}`,
+      `• Total Unpaid Days: ${totalLop}`,
       topDept
-        ? `• Highest Cost Center: ${topDept.dept} (${formatInr(topDept.totalNet)} net across ${topDept.headcount} staff)`
+        ? `• Highest Cost Center: ${topDept.dept} (${formatUsd(topDept.totalNet)} net across ${topDept.headcount} staff)`
         : '',
     ]
       .filter(Boolean)
@@ -283,13 +283,13 @@ export function generateHrMemo(
 
   const highLop = rows.filter((r) => r.attendance.lop >= 2);
   if (!highLop.length) {
-    return `No employees have 2+ LOP days in ${formatMonthLabel(month)}.`;
+    return `No employees have 2+ unpaid days in ${formatMonthLabel(month)}.`;
   }
   return [
-    `LOSS OF PAY (LOP) NOTICE – ${formatMonthLabel(month)}`,
+    `UNPAID LEAVE NOTICE – ${formatMonthLabel(month)}`,
     ...highLop.map(
       (r) =>
-        `- ${r.employee.name} (${r.employee.id}): ${r.attendance.lop} LOP days (-${formatInr(r.lopAmount)})`
+        `- ${r.employee.name} (${r.employee.id}): ${r.attendance.lop} unpaid days (-${formatUsd(r.lopAmount)})`
     ),
   ].join('\n');
 }
@@ -346,18 +346,18 @@ export function parseLocalAiCommand(
   if (nightMatch) {
     const val = Number(nightMatch[1]);
     return {
-      reply: `Updated Night Shift allowance to ${formatInr(val)} / night.`,
-      action: { type: 'UPDATE_CONFIG', patch: { night: val }, summary: `Night ₹${val}` },
+      reply: `Updated Night Shift differential to ${formatUsd(val)} / night.`,
+      action: { type: 'UPDATE_CONFIG', patch: { night: val }, summary: `Night $${val}` },
     };
   }
 
-  const addCompMatch = q.match(/add\s+(?:₹|rs\.?\s*)?(\d+)\s+(.+?)(?:\s+allowance|\s+deduction)?$/i);
+  const addCompMatch = q.match(/add\s+(?:\$|usd\s*)?(\d+)\s+(.+?)(?:\s+allowance|\s+deduction)?$/i);
   if (addCompMatch) {
     const val = Number(addCompMatch[1]);
     const name = addCompMatch[2].trim();
     const isDed = q.includes('deduction') || q.includes('recovery');
     return {
-      reply: `Added ${isDed ? 'deduction' : 'earning'} "${name}" (${formatInr(val)}/mo) to every payslip.`,
+      reply: `Added ${isDed ? 'deduction' : 'earning'} "${name}" (${formatUsd(val)}/mo) to every payslip.`,
       action: {
         type: 'ADD_COMPONENT',
         component: { name, type: isDed ? 'D' : 'E', mode: 'fix', val },
@@ -585,8 +585,8 @@ export function auditStatutoryCompliance(
     findings.push({
       id: 'neg-special',
       severity: 'high',
-      title: 'Invalid Basic + HRA Split',
-      detail: `Basic (${salaryConfig.basic}%) + HRA (${salaryConfig.hra}%) exceeds 100%, creating ${specialPct}% negative special allowance.`,
+      title: 'Invalid Base Pay + Housing / Benefits Split',
+      detail: `Base Pay (${salaryConfig.basic}%) + Housing / Benefits (${salaryConfig.hra}%) exceeds 100%, creating ${specialPct}% negative differential / stipend.`,
     });
   }
 
@@ -596,10 +596,10 @@ export function auditStatutoryCompliance(
     );
     if (cliffStaff.length > 0) {
       findings.push({
-        id: 'esi-cliff',
+        id: 'medicare-cliff',
         severity: 'medium',
-        title: `ESI Threshold Cliff (${cliffStaff.length} staff)`,
-        detail: `${cliffStaff.map((e) => `${e.name} (${formatInr(e.gross)})`).join(', ')} sit just above the ${formatInr(salaryConfig.esiLimit)} ESI cap.`,
+        title: `Medicare Threshold Cliff (${cliffStaff.length} staff)`,
+        detail: `${cliffStaff.map((e) => `${e.name} (${formatUsd(e.gross)})`).join(', ')} sit just above the ${formatUsd(salaryConfig.esiLimit)} Medicare cap.`,
       });
     }
   }
@@ -609,10 +609,10 @@ export function auditStatutoryCompliance(
       (e) => (e.gross * salaryConfig.basic) / 100 * (salaryConfig.pf / 100) > salaryConfig.pfCap
     ).length;
     findings.push({
-      id: 'pf-cap',
+      id: 'ss-cap',
       severity: 'info',
-      title: `PF Statutory Cap Active (${uncappedCount} capped)`,
-      detail: `${uncappedCount} employees hit the ${formatInr(salaryConfig.pfCap)}/mo PF ceiling at ${salaryConfig.basic}% Basic.`,
+      title: `Social Security Cap Active (${uncappedCount} capped)`,
+      detail: `${uncappedCount} employees hit the ${formatUsd(salaryConfig.pfCap)}/mo Social Security ceiling at ${salaryConfig.basic}% Base Pay.`,
     });
   }
 

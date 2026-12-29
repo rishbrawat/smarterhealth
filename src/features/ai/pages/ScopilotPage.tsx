@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Check,
@@ -27,7 +27,10 @@ import { ROLE_LABELS } from '../../../shared/utils/formatters';
 import { useAuth } from '../../auth/AuthContext';
 import { CopilotAssistantTurn } from '../components/CopilotAssistantTurn';
 import { CopilotSettingsModal } from '../components/CopilotSettingsModal';
+import { CopilotWorkingIndicator } from '../components/CopilotWorkingIndicator';
+import { AttachmentPreviewBar } from '../components/renderers';
 import { SlashCommandMenu } from '../components/SlashCommandMenu';
+import { UserMessageBubble } from '../components/UserMessageBubble';
 import { useCopilotChat, type CopilotConversationMetaUpdate } from '../hooks/useCopilotChat';
 import type { CopilotConversationSummary } from '../types';
 
@@ -123,6 +126,7 @@ export function ScopilotPage() {
   const [editingTitle, setEditingTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [warmLine, setWarmLine] = useState<string>(() => pickRandomSubtitle());
+  const lastHandledUrlIdRef = useRef<string | null>(null);
 
   const refreshConversations = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -157,10 +161,13 @@ export function ScopilotPage() {
     capabilities,
     conversationId: activeConversationId,
     setConversationId: setActiveConversationId,
+    clientChatKey,
     messages,
     setMessages,
     loading: sending,
     streamingMessageId,
+    streamMode,
+    runningJobs,
     prompt,
     setPrompt,
     handlePromptChange,
@@ -182,8 +189,9 @@ export function ScopilotPage() {
     removeQueuedPrompt,
     sendPrompt,
     stopCurrentGeneration,
-    abortActiveStream,
     resetChat,
+    focusDraftJob,
+    seedPromptHistory,
     handleProposalUpdated,
     handleBatchUpdated,
     handleServerExport,
@@ -199,7 +207,9 @@ export function ScopilotPage() {
     initialConversationId: searchParams.get('c'),
     reportTitleFallback: activeTitle || 'Scopilot Report',
     onConversationMeta: handleConversationMeta,
-    onTurnComplete: refreshConversations,
+    onTurnComplete: () => {
+      void refreshConversations();
+    },
   });
 
   useEffect(() => {
@@ -210,25 +220,26 @@ export function ScopilotPage() {
 
   const loadConversation = useCallback(
     async (conversationId: string) => {
-      abortActiveStream();
+      lastHandledUrlIdRef.current = conversationId;
       setLoadingMessages(true);
       setActiveConversationId(conversationId);
       setSearchParams({ c: conversationId }, { replace: true });
       try {
         const detail = await apiClient.getCopilotConversation(conversationId);
         setActiveTitle(detail.title);
-        setMessages(
-          detail.messages.map((m) => ({
-            id: m.messageId,
-            role: m.role,
-            content: m.content,
-            attachmentName: m.attachmentName ?? undefined,
-            timestamp: formatMessageTime(m.createdAt),
-            response: m.response ?? undefined,
-          }))
-        );
+        const mapped = detail.messages.map((m) => ({
+          id: m.messageId,
+          role: m.role,
+          content: m.content,
+          attachmentName: m.attachmentName ?? undefined,
+          timestamp: formatMessageTime(m.createdAt),
+          response: m.response ?? undefined,
+        }));
+        setMessages(mapped);
+        seedPromptHistory(mapped.filter((m) => m.role === 'user').map((m) => m.content));
       } catch (err: unknown) {
         toast.error(err instanceof Error ? err.message : 'Unable to load conversation.');
+        lastHandledUrlIdRef.current = null;
         setActiveConversationId(null);
         setSearchParams({}, { replace: true });
         setMessages([]);
@@ -237,10 +248,10 @@ export function ScopilotPage() {
         setLoadingMessages(false);
       }
     },
-    [abortActiveStream, setActiveConversationId, setMessages, setSearchParams]
+    [seedPromptHistory, setActiveConversationId, setMessages, setSearchParams]
   );
 
-  // Auto-load conversation (?c=...) and pre-fill composer (?prompt=...) on mount
+  // Auto-load conversation (?c=...) only when the URL param itself changes (never snap back on New Chat)
   useEffect(() => {
     const urlId = searchParams.get('c');
     const urlPrompt = searchParams.get('prompt');
@@ -253,14 +264,21 @@ export function ScopilotPage() {
       next.delete('prompt');
       setSearchParams(next, { replace: true });
     }
-    if (urlId && messages.length === 0 && !loadingMessages) {
-      void loadConversation(urlId);
+
+    if (!urlId) {
+      lastHandledUrlIdRef.current = null;
+      return;
     }
-    // Only run on mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+
+    if (urlId !== lastHandledUrlIdRef.current && urlId !== activeConversationId && !loadingMessages) {
+      void loadConversation(urlId);
+    } else if (urlId === activeConversationId) {
+      lastHandledUrlIdRef.current = urlId;
+    }
+  }, [activeConversationId, loadConversation, loadingMessages, searchParams, setPrompt, setSearchParams, textareaRef]);
 
   function startNewChat() {
+    lastHandledUrlIdRef.current = searchParams.get('c');
     resetChat({ clearAttachment: true });
     setActiveTitle('New conversation');
     setWarmLine(pickRandomSubtitle());
@@ -304,6 +322,26 @@ export function ScopilotPage() {
       setConfirmDeleteId(null);
     }
   }
+
+  const runningConversationIds = useMemo(
+    () =>
+      new Set(
+        runningJobs
+          .map((j) => j.conversationId)
+          .filter((id): id is string => Boolean(id))
+      ),
+    [runningJobs]
+  );
+
+  const unlistedRunningJobs = useMemo(
+    () =>
+      runningJobs.filter(
+        (j) =>
+          !j.conversationId ||
+          !conversations.some((c) => c.conversationId === j.conversationId)
+      ),
+    [conversations, runningJobs]
+  );
 
   const filteredConversations = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
@@ -380,6 +418,45 @@ export function ScopilotPage() {
               Saved History ({conversations.length})
             </div>
 
+            {unlistedRunningJobs.length > 0 && (
+              <div className="space-y-0.5 pb-1">
+                {unlistedRunningJobs.map((job) => {
+                  const isActiveDraft = job.clientChatKey === clientChatKey;
+                  return (
+                    <button
+                      key={job.jobId}
+                      type="button"
+                      onClick={() => {
+                        if (job.conversationId) {
+                          void loadConversation(job.conversationId);
+                        } else {
+                          lastHandledUrlIdRef.current = searchParams.get('c');
+                          focusDraftJob(job);
+                          setActiveTitle(job.title);
+                          setSearchParams({}, { replace: true });
+                        }
+                      }}
+                      className={`w-full text-left rounded-sm px-2.5 py-2 border transition-colors ${
+                        isActiveDraft
+                          ? 'bg-[var(--accent-tint)] border-[var(--accent-border)]'
+                          : 'bg-[var(--canvas)]/70 border-[var(--rule)] hover:bg-[var(--surface-hover)]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 shrink-0 rounded-full border-[1.5px] border-[var(--accent)] border-t-transparent animate-spin" />
+                        <span className="text-xs font-medium truncate text-[var(--accent)]">
+                          {job.title}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-[var(--ink-muted)]">
+                        Working in background…
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {loadingConversations ? (
               <div className="space-y-1.5 p-1">
                 {[1, 2, 3].map((i) => (
@@ -395,6 +472,7 @@ export function ScopilotPage() {
                 const isActive = conv.conversationId === activeConversationId;
                 const isEditing = conv.conversationId === editingId;
                 const isConfirmingDelete = conv.conversationId === confirmDeleteId;
+                const isWorking = runningConversationIds.has(conv.conversationId);
                 return (
                   <div
                     key={conv.conversationId}
@@ -435,14 +513,21 @@ export function ScopilotPage() {
                           className="flex-1 min-w-0 text-left"
                         >
                           <div className="flex items-center gap-1.5">
-                            <MessageSquare
-                              className={`w-3 h-3 shrink-0 ${
-                                isActive ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'
-                              }`}
-                            />
+                            {isWorking ? (
+                              <span
+                                aria-label="Generating response"
+                                className="w-3 h-3 shrink-0 rounded-full border-[1.5px] border-[var(--accent)] border-t-transparent animate-spin"
+                              />
+                            ) : (
+                              <MessageSquare
+                                className={`w-3 h-3 shrink-0 ${
+                                  isActive ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'
+                                }`}
+                              />
+                            )}
                             <span
                               className={`text-xs font-medium truncate ${
-                                isActive ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
+                                isActive || isWorking ? 'text-[var(--accent)]' : 'text-[var(--ink)]'
                               }`}
                             >
                               {conv.title}
@@ -450,7 +535,9 @@ export function ScopilotPage() {
                           </div>
                           <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px] text-[var(--ink-muted)]">
                             <span className="truncate">
-                              {conv.messageCount} msg{conv.messageCount === 1 ? '' : 's'}
+                              {isWorking
+                                ? 'Working…'
+                                : `${conv.messageCount} msg${conv.messageCount === 1 ? '' : 's'}`}
                             </span>
                             <span className="shrink-0">{formatRelativeDate(conv.updatedAt)}</span>
                           </div>
@@ -573,9 +660,6 @@ export function ScopilotPage() {
               </div>
             ) : messages.length === 0 ? (
               <div className="text-center space-y-2.5 max-w-lg mx-auto py-10 px-2">
-                <p className="text-xs tracking-wide uppercase text-[var(--ink-muted)]">
-                  Hello, {firstName}
-                </p>
                 <h2 className="font-[var(--font-display)] text-3xl sm:text-4xl font-normal tracking-tight text-[var(--ink)]">
                   {greetingLine}
                 </h2>
@@ -586,27 +670,17 @@ export function ScopilotPage() {
             ) : (
               messages.map((msg) =>
                 msg.role === 'user' ? (
-                  <div key={msg.id} className="flex flex-col gap-1 items-end">
-                    <div className="max-w-[78%] rounded-2xl rounded-br-sm px-4 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap bg-[var(--accent)] text-white shadow-xs">
-                      {msg.attachmentName && (
-                        <div className="mb-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-sm bg-white/15 text-[10px] font-mono">
-                          <Paperclip className="w-3 h-3" />
-                          <span>{msg.attachmentName}</span>
-                        </div>
-                      )}
-                      <div>{msg.content}</div>
-                    </div>
-                    <span className="text-[10px] text-[var(--ink-muted)] px-1">{msg.timestamp}</span>
-                  </div>
+                  <UserMessageBubble key={msg.id} message={msg} />
                 ) : (
                   <CopilotAssistantTurn
                     key={msg.id}
                     message={msg}
                     isStreaming={streamingMessageId === msg.id}
+                    streamMode={streamingMessageId === msg.id ? streamMode : null}
                     conversationId={activeConversationId}
                     messageId={msg.response?.messageId ?? msg.id}
                     scopeRole={scopeRole}
-                    onFollowUp={(f) => void sendPrompt(f)}
+                    onFollowUp={(f) => sendPrompt(f)}
                     onTypingProgress={handleTypingProgress}
                     onProposalUpdated={handleProposalUpdated}
                     onBatchUpdated={handleBatchUpdated}
@@ -617,9 +691,8 @@ export function ScopilotPage() {
             )}
 
             {sending && !streamingMessageId && (
-              <div className="flex items-center gap-2 text-xs text-[var(--ink-secondary)] px-1 py-2">
-                <div className="w-3.5 h-3.5 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
-                <span>Thinking…</span>
+              <div className="px-1 py-2">
+                <CopilotWorkingIndicator streamMode={streamMode} />
               </div>
             )}
             <div ref={scrollEndRef} />
@@ -713,20 +786,7 @@ export function ScopilotPage() {
               </div>
             )}
             {attachment && (
-              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-sm bg-[var(--accent-tint)] border border-[var(--accent-border)] text-xs text-[var(--accent)]">
-                <span className="inline-flex items-center gap-1.5 truncate">
-                  <Paperclip className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{attachment.name}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={clearAttachment}
-                  aria-label="Remove attachment"
-                  className="p-0.5 hover:opacity-75"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <AttachmentPreviewBar attachment={attachment} onClear={clearAttachment} />
             )}
             <div className="relative flex items-end gap-2">
               {showSlashMenu && (
@@ -741,7 +801,7 @@ export function ScopilotPage() {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.txt,.md,.json"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.tsv,.txt,.md,.markdown,.json"
                 onChange={(e) => void handleFileSelected(e)}
                 className="hidden"
               />
@@ -774,7 +834,7 @@ export function ScopilotPage() {
                 aria-autocomplete="list"
                 aria-expanded={showSlashMenu}
                 aria-controls={showSlashMenu ? 'scopilot-page-slash-menu' : undefined}
-                placeholder={`Ask Scopilot or type / for commands (${roleLabel} access)…`}
+                placeholder={`Ask Scopilot, ↑ for history, or / for commands (${roleLabel} access)…`}
                 className="min-h-[40px] max-h-32 flex-1 resize-none rounded-sm border border-[var(--rule-strong)] bg-[var(--canvas)] px-3.5 py-2.5 text-xs sm:text-[13px] leading-5 text-[var(--ink)] placeholder:text-[var(--ink-placeholder)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20"
               />
               {sending && (
